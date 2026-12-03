@@ -192,6 +192,20 @@ void addColor(pl::modmenu::ConfigSchemaBuilder &schema, const Settings &settings
                   pl::modmenu::ConfigControlTypeV2::Color, defaultValue);
 }
 
+void addInfo(pl::modmenu::ConfigSchemaBuilder &schema,
+             const std::string &category,
+             const std::string &id,
+             const std::string &title,
+             const std::string &description) {
+    pl::modmenu::ConfigNodeV2 node;
+    node.id = id;
+    node.category = category;
+    node.title = title;
+    node.description = description;
+    node.type = pl::modmenu::ConfigControlTypeV2::Info;
+    schema.node(std::move(node));
+}
+
 std::uint32_t settingColor(const Settings &settings, const std::string &key,
                            std::uint32_t fallback) {
     std::string value = settings.getString(key);
@@ -294,7 +308,8 @@ void appendDebugDrawCommands(sdk::Player *player, std::vector<pl::modmenu::DrawC
     }
     if (settings.getBool("debugShowRotation", true)) {
         const sdk::Vec2 rot = player->rotation();
-        line("rot pitch " + std::to_string(rot.x) + " yaw " + std::to_string(rot.y), 0xFFFFFFFF);
+        line("rot pitch " + std::to_string(rot.x) + " yaw " + std::to_string(rot.y),
+             settingColor(settings, "debugTextColor", 0xFFFFFFFFu));
     }
 
     if (settings.getBool("debugShowStateVector", true)) {
@@ -306,7 +321,7 @@ void appendDebugDrawCommands(sdk::Player *player, std::vector<pl::modmenu::DrawC
                 const sdk::Vec3 v = sdk::field<sdk::Vec3>(stateComponent, static_cast<std::size_t>(i) * 12);
                 line("vec" + std::to_string(i) + " " + std::to_string(v.x) + " " +
                          std::to_string(v.y) + " " + std::to_string(v.z),
-                     i == 2 ? 0xFF55FFFF : 0xFFAAAAAA);
+                     settingColor(settings, "debugTextColor", i == 2 ? 0xFF55FFFFu : 0xFFAAAAAAu));
             }
         }
     }
@@ -322,13 +337,14 @@ void appendDebugDrawCommands(sdk::Player *player, std::vector<pl::modmenu::DrawC
                     const std::size_t count = static_cast<std::size_t>(end - begin);
                     if (count > 0 && begin[0]) {
                         const std::uint64_t flags = sdk::field<std::uint64_t>(begin[0], 0xC);
-                        line("actor flags items=" + std::to_string(count), 0xFFAAAAAA);
+                        line("actor flags items=" + std::to_string(count), settingColor(settings, "debugTextColor", 0xFFAAAAAAu));
                         for (int half = 0; half < 2; ++half) {
                             std::string bits;
                             for (int b = 31; b >= 0; --b) {
                                 bits += ((flags >> (half * 32 + b)) & 1ULL) ? '1' : '0';
                             }
-                            line((half == 0 ? "f63..32 " : "f31..00 ") + bits, 0xFF55FF55);
+                            line((half == 0 ? "f63..32 " : "f31..00 ") + bits,
+                                 settingColor(settings, "debugTextColor", 0xFF55FF55u));
                         }
                     }
                 }
@@ -340,7 +356,7 @@ void appendDebugDrawCommands(sdk::Player *player, std::vector<pl::modmenu::DrawC
         const core::TurnObservation obs = core::lastTurnObservation();
         if (obs.valid) {
             line("turn arg dP " + std::to_string(obs.arg.x) + " dY " + std::to_string(obs.arg.y),
-                 0xFFFFFF55);
+                 settingColor(settings, "debugTextColor", 0xFFFFFF55u));
             line("turn diff " + std::to_string(obs.diff.x) + " " + std::to_string(obs.diff.y),
                  0xFFFFFF55);
             const bool same = std::abs(obs.arg.x - obs.diff.x) < 0.01f &&
@@ -350,9 +366,9 @@ void appendDebugDrawCommands(sdk::Player *player, std::vector<pl::modmenu::DrawC
             line(same ? "verdict: DELTA (arg == rotation change)"
                  : sameMagnitude ? "verdict: ABSOLUTE-SET (sign flip?)"
                                  : "verdict: unclear (move the camera by touch)",
-                 same ? 0xFF55FF55 : 0xFFAA5555);
+                 settingColor(settings, "debugTextColor", same ? 0xFF55FF55u : 0xFFAA5555u));
         } else {
-            line("turn probe: move the camera by touch", 0xFFAAAAAA);
+            line("turn probe: move the camera by touch", settingColor(settings, "debugTextColor", 0xFFAAAAAAu));
         }
     }
 
@@ -381,7 +397,8 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
         .category("visual", "Customize Visual", "Colors, debug overlay, and text appearance.")
         .category("hud", "HUD", "Status layout, output, and floating Start / Stop button.")
         .category("pathfind", "Pathfind", "Movement permissions, scanning, follow, and path search budgets.")
-        .category("parkour", "Parkour", "Jump distance and diagonal movement options.");
+        .category("parkour", "Parkour", "Jump distance and diagonal movement options.")
+        .category("schematic", "Schematics", "Load, preview status, pause, resume, and configure structure builds.");
 
     addSchemaNode(schema, settings, "bot", kCommandKey, "Command",
                    pl::modmenu::ConfigControlTypeV2::Text, "", {}, {}, {},
@@ -441,6 +458,15 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     addSliderInt(schema, settings, "parkour", "parkourMaxJumpBlocks", "Maximum parkour jump distance", 4, 2, 4);
     addToggle(schema, settings, "parkour", "allowDiagonalAscend", "Allow diagonal ascending", false);
     addToggle(schema, settings, "parkour", "allowDiagonalDescend", "Allow diagonal descending", false);
+
+    addInfo(schema, "schematic", "schematicFileInfo", "Schematic files",
+             "Put .litematic or .mcstructure files in the LeviBatone mod data folder. Use build list to list files.");
+    addInfo(schema, "schematic", "schematicCommandsInfo", "Build commands",
+             "build <file> starts a build; build status shows progress; build pause/resume pauses or continues; build skip skips the current cell.");
+    addToggle(schema, settings, "schematic", "schematicSkipAir", "Skip air cells", false,
+              "When enabled, air cells in the schematic are ignored instead of clearing existing blocks.");
+    addSliderInt(schema, settings, "schematic", "schematicMaxBlocks", "Maximum schematic cells", 100000, 1000, 200000, 1000);
+    addSliderInt(schema, settings, "schematic", "schematicPlaceCooldownTicks", "Placement cooldown (ticks)", 4, 1, 20);
 
     if (!pl::modmenu::setConfigSchemaJson(kModuleId, schema.toJson())) {
         pl::modmenu::unregisterModule(kModuleId);
