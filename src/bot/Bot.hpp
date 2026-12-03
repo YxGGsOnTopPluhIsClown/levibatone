@@ -40,6 +40,12 @@ public:
     std::vector<std::string> executeCommand(const std::string &line);
 
     void stop();
+    bool pause();
+    bool resume();
+    bool isPaused() const {
+        return mPaused.load(std::memory_order_acquire) ||
+               mBuildPaused.load(std::memory_order_acquire);
+    }
     void shutdownWorkers();
     void log(std::string text);
 
@@ -104,7 +110,9 @@ private:
     int mBuildBroken = 0;
     int mBuildSkipped = 0;
     int mBuildCooldown = 0;
-    bool mBuildPaused = false;
+    std::atomic<bool> mBuildPaused{false};
+    std::atomic<bool> mPaused{false};
+    std::atomic<bool> mPauseCleanupPending{false};
     std::optional<PlaceTask> mDirectPlaceTarget;
     int mDirectPlaceTicks = 0;
 
