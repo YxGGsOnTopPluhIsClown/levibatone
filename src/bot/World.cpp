@@ -112,7 +112,8 @@ World::World() = default;
 
 bool World::refresh(sdk::BlockSource *source) {
     std::lock_guard lock(mCacheMutex);
-    if (mSource != source) mCache.clear();
+    if (mSource == source) return source != nullptr;
+    mCache.clear();
     mSource = source;
     return source != nullptr;
 }

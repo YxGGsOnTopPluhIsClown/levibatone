@@ -57,6 +57,7 @@ public:
 private:
     Bot() = default;
 
+    void invalidatePendingResults();
     void requestPath(sdk::Player *player);
     void adoptPendingPath();
     void requestScan(const BlockPos &feet);

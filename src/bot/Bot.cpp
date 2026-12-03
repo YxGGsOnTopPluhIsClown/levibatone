@@ -110,8 +110,22 @@ std::string Bot::modeLabel() const {
 
 std::string Bot::miningTarget() const { return mMineTarget; }
 
-void Bot::shutdownWorkers() {
+void Bot::invalidatePendingResults() {
+    // Increment first, then clear under the same queue locks workers use when
+    // publishing. This prevents a cancelled worker from restoring stale work.
     ++mGeneration;
+    {
+        std::lock_guard lock(mPendingMutex);
+        mPendingPath.reset();
+    }
+    {
+        std::lock_guard lock(mScanMutex);
+        mPendingScan.reset();
+    }
+}
+
+void Bot::shutdownWorkers() {
+    invalidatePendingResults();
     if (mPathWorker.joinable()) mPathWorker.join();
     if (mScanWorker.joinable()) mScanWorker.join();
     mComputing = false;
@@ -119,7 +133,8 @@ void Bot::shutdownWorkers() {
 }
 
 void Bot::stop() {
-    if (mMode == Mode::Idle && !mExecutor.hasPath()) return;
+    if (mMode == Mode::Idle && !mExecutor.hasPath() &&
+        !mComputing.load() && !mScanComputing.load()) return;
     mMode = Mode::Idle;
     mGoal.reset();
     mMineTarget.clear();
@@ -132,9 +147,7 @@ void Bot::stop() {
     mBuildCursor = 0;
     mBuildPaused = false;
     mDirectPlaceTarget.reset();
-    mPendingPath.reset();
-    mPendingScan.reset();
-    ++mGeneration;
+    invalidatePendingResults();
     mExecutor.reset();
 }
 
@@ -192,9 +205,7 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
         } catch (const std::exception &) {
             return {"invalid coordinates"};
         }
-        ++mGeneration;
-        mPendingPath.reset();
-        mComputing = false;
+        invalidatePendingResults();
         mMode = Mode::Goto;
         mGoal = goal;
         mMineTarget.clear();
@@ -217,9 +228,7 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
                 return {"invalid count"};
             }
         }
-        ++mGeneration;
-        mPendingPath.reset();
-        mComputing = false;
+        invalidatePendingResults();
         mMode = Mode::Mine;
         mMineTarget = toLower(args[1]);
         mMineRemaining = count;
@@ -236,11 +245,7 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
 
     if (command == "getto" || command == "getToBlock") {
         if (args.size() < 2) return {"usage: getto <block>"};
-        ++mGeneration;
-        mPendingPath.reset();
-        mPendingScan.reset();
-        mComputing = false;
-        mScanComputing = false;
+        invalidatePendingResults();
         mMode = Mode::GotoBlock;
         mMineTarget = toLower(args[1]);
         mMineScanCooldown = 0;
@@ -254,11 +259,7 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
     }
 
     if (command == "farm") {
-        ++mGeneration;
-        mPendingPath.reset();
-        mPendingScan.reset();
-        mComputing = false;
-        mScanComputing = false;
+        invalidatePendingResults();
         mMode = Mode::Farm;
         mMineTarget = "crops";
         mMineScanCooldown = 0;
@@ -273,11 +274,7 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
     }
 
     if (command == "follow") {
-        ++mGeneration;
-        mPendingPath.reset();
-        mPendingScan.reset();
-        mComputing = false;
-        mScanComputing = false;
+        invalidatePendingResults();
         mMode = Mode::Follow;
         mFollowTarget = nullptr;
         mGoal.reset();
@@ -347,11 +344,7 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
             file += ".litematic";
         }
         BlockPos origin = feetBlock(mLastTickPosition);
-        ++mGeneration;
-        mPendingPath.reset();
-        mPendingScan.reset();
-        mComputing = false;
-        mScanComputing = false;
+        invalidatePendingResults();
         mDirectBreakTarget.reset();
         mDirectPlaceTarget.reset();
         mBlacklist.clear();
@@ -366,11 +359,7 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
     }
 
     if (command == "explore") {
-        ++mGeneration;
-        mPendingPath.reset();
-        mPendingScan.reset();
-        mComputing = false;
-        mScanComputing = false;
+        invalidatePendingResults();
         mMode = Mode::Explore;
         mGoal.reset();
         mBlacklist.clear();
@@ -478,13 +467,11 @@ void Bot::requestPath(sdk::Player *player) {
     if (mPathWorker.joinable()) mPathWorker.join();
     mPathWorker = std::thread([this, start, goal, budget, generation]() {
         auto path = Pathfinder::calculate(start, goal, budget);
-        if (generation != mGeneration.load()) {
-            mComputing = false;
-            return;
-        }
         {
             std::lock_guard lock(mPendingMutex);
-            mPendingPath = std::move(path);
+            if (generation == mGeneration.load()) {
+                mPendingPath = std::move(path);
+            }
         }
         mComputing = false;
     });
@@ -534,13 +521,11 @@ void Bot::requestScan(const BlockPos &feet) {
                   [&feet](const BlockPos &a, const BlockPos &b) { return distSq(a, feet) < distSq(b, feet); });
         result.valid = true;
         result.exhausted = checked < blockBudget;
-        if (generation != mGeneration.load()) {
-            mScanComputing = false;
-            return;
-        }
         {
             std::lock_guard lock(mScanMutex);
-            mPendingScan = std::move(result);
+            if (generation == mGeneration.load()) {
+                mPendingScan = std::move(result);
+            }
         }
         mScanComputing = false;
     });
