@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cctype>
 #include <charconv>
 #include <fstream>
 #include <initializer_list>
+#include <mutex>
 #include <span>
 #include <string>
 #include <vector>
@@ -36,6 +38,13 @@ constexpr const char *kStartCommandKey = "startCommand";
 constexpr const char *kCommandKey = "command";
 constexpr const char *kShowKey = "show";
 constexpr const char *kFontId = "levibatone.font";
+constexpr const char *kBotOutputPlaceholder = "LEVIBATONE_BOT_OUTPUT_SLOT_8F5A";
+
+std::mutex gBotOutputMutex;
+std::string gSchemaTemplate;
+std::string gLastBotOutputText;
+std::string gRuntimeDiagnostics = "Runtime: waiting for native hook scan";
+std::atomic<bool> gBotOutputDirty{true};
 
 bool gShow = true;
 bool gRuntimeReady = false;
@@ -75,6 +84,99 @@ float clampHudY(float y, const pl::modmenu::HudSurfaceSize &surface, float margi
 
 bool settingBool(std::string_view value) {
     return value == "true" || value == "1" || value == "on" || value == "yes";
+}
+
+std::string jsonEscape(std::string_view value) {
+    std::string escaped;
+    escaped.reserve(value.size() + 16);
+    for (unsigned char ch : value) {
+        switch (ch) {
+            case '"': escaped += "\\\""; break;
+            case '\\': escaped += "\\\\"; break;
+            case '\b': escaped += "\\b"; break;
+            case '\f': escaped += "\\f"; break;
+            case '\n': escaped += "\\n"; break;
+            case '\r': escaped += "\\r"; break;
+            case '\t': escaped += "\\t"; break;
+            default:
+                if (ch < 0x20) {
+                    static constexpr char hex[] = "0123456789ABCDEF";
+                    escaped += "\\u00";
+                    escaped += hex[(ch >> 4) & 0x0F];
+                    escaped += hex[ch & 0x0F];
+                } else {
+                    escaped += static_cast<char>(ch);
+                }
+                break;
+        }
+    }
+    return escaped;
+}
+
+std::string runtimeDiagnosticsSnapshot() {
+    std::lock_guard<std::mutex> lock(gBotOutputMutex);
+    return gRuntimeDiagnostics;
+}
+
+std::string makeBotOutputDescription() {
+    std::string output = runtimeDiagnosticsSnapshot();
+    const Settings &settings = Settings::get();
+    const auto state = [](bool enabled) { return enabled ? "ON" : "OFF"; };
+
+    output += "\nModules: Visual ";
+    output += state(settings.getBool("moduleVisualEnabled"));
+    output += " | HUD ";
+    output += state(settings.getBool("moduleHudEnabled"));
+    output += " | Pathfind ";
+    output += state(settings.getBool("modulePathfindEnabled"));
+    output += " | Parkour ";
+    output += state(settings.getBool("moduleParkourEnabled"));
+    output += " | Schematics ";
+    output += state(settings.getBool("moduleSchematicEnabled"));
+
+    const auto messages = Bot::get().messages();
+    if (messages.empty()) {
+        output += "\nNo bot output yet. Enter 'status' and press START to inspect runtime hooks.";
+    } else {
+        output += "\nRecent bot output:";
+        const std::size_t first = messages.size() > 5 ? messages.size() - 5 : 0;
+        for (std::size_t i = first; i < messages.size(); ++i) {
+            output += "\n> ";
+            output += messages[i].text;
+        }
+    }
+
+    constexpr std::size_t kMaxOutputChars = 1800;
+    if (output.size() > kMaxOutputChars) {
+        output.resize(kMaxOutputChars);
+        output += "\n... output truncated";
+    }
+    return output;
+}
+
+void refreshBotOutputSchema() {
+    std::string schemaTemplate;
+    {
+        std::lock_guard<std::mutex> lock(gBotOutputMutex);
+        schemaTemplate = gSchemaTemplate;
+    }
+    if (schemaTemplate.empty()) return;
+
+    const std::string output = makeBotOutputDescription();
+    {
+        std::lock_guard<std::mutex> lock(gBotOutputMutex);
+        if (output == gLastBotOutputText) return;
+    }
+
+    const std::string placeholder(kBotOutputPlaceholder);
+    const auto position = schemaTemplate.find(placeholder);
+    if (position == std::string::npos) return;
+    schemaTemplate.replace(position, placeholder.size(), jsonEscape(output));
+
+    if (pl::modmenu::setConfigSchemaJson(kModuleId, schemaTemplate)) {
+        std::lock_guard<std::mutex> lock(gBotOutputMutex);
+        gLastBotOutputText = output;
+    }
 }
 
 void submitEditorElements();
@@ -393,6 +495,7 @@ void onConfigChanged(std::string_view moduleId, std::string_view key, std::strin
     if (key == kStartCommandKey) {
         gPendingCommand = Settings::get().getString(kCommandKey, gPendingCommand);
         startPendingCommand();
+        refreshBotOutputSchema();
         return;
     }
     if (key == kShowKey) {
@@ -400,11 +503,13 @@ void onConfigChanged(std::string_view moduleId, std::string_view key, std::strin
         // never the enabled state of the parent LeviBatone module.
         const auto feedback = Settings::get().set("hudVisible", settingBool(value) ? "true" : "false");
         for (const auto &line : feedback) Bot::get().log(line);
+        refreshBotOutputSchema();
         return;
     }
 
     const auto feedback = Settings::get().set(key, value);
     for (const auto &line : feedback) Bot::get().log(line);
+    refreshBotOutputSchema();
 
     if (key == "stopButtonWidth" || key == "stopButtonHeight" ||
         key == "pauseButtonWidth" || key == "pauseButtonHeight" ||
@@ -706,11 +811,34 @@ void appendDebugDrawCommands(sdk::Player *player, std::vector<pl::modmenu::DrawC
 
 void Hud::setRuntimeReady(bool ready) {
     gRuntimeReady = ready;
+    gBotOutputDirty.store(true, std::memory_order_release);
+    refreshBotOutputSchema();
+}
+
+void Hud::setRuntimeDiagnostics(const std::string &message) {
+    {
+        std::lock_guard<std::mutex> lock(gBotOutputMutex);
+        gRuntimeDiagnostics = message;
+        gLastBotOutputText.clear();
+    }
+    gBotOutputDirty.store(true, std::memory_order_release);
+    refreshBotOutputSchema();
+}
+
+void Hud::notifyBotOutputChanged() {
+    gBotOutputDirty.store(true, std::memory_order_release);
 }
 
 bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     gRuntimeReady = false;
     gModId = modId;
+    {
+        std::lock_guard<std::mutex> lock(gBotOutputMutex);
+        gSchemaTemplate.clear();
+        gLastBotOutputText.clear();
+        gRuntimeDiagnostics = "Runtime: registering modules; native hook scan has not started";
+    }
+    gBotOutputDirty.store(true, std::memory_order_release);
 
     // Clean up independently registered modules from older LeviBatone builds.
     // The current UI keeps these as categories inside the single parent module.
@@ -753,6 +881,8 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     startNode.type = pl::modmenu::ConfigControlTypeV2::Button;
     startNode.actionValue = "true";
     schema.node(std::move(startNode));
+    addInfo(schema, "bot", "botOutput", "Bot Output / Debug",
+             kBotOutputPlaceholder);
     addInfo(schema, "bot", "botRuntimeInfo", "Runtime requirements",
              "START requires verified native tick, player, block lookup, and camera-turn hooks. If START reports hooks are not ready, this Minecraft build needs verified signatures. After joining a world, manually break or place one block once so LeviBatone can capture the GameMode instance used by mining and building.");
 
@@ -841,7 +971,23 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     gSchemaBackingModule = nullptr;
     if (!botModule.registerModule()) return false;
 
-    const bool schemaRegistered = pl::modmenu::setConfigSchemaJson(kModuleId, schema.toJson());
+    {
+        std::lock_guard<std::mutex> lock(gBotOutputMutex);
+        gSchemaTemplate = schema.toJson();
+        gLastBotOutputText.clear();
+    }
+    std::string initialSchema = schema.toJson();
+    const std::string initialOutput = makeBotOutputDescription();
+    const std::string outputPlaceholder(kBotOutputPlaceholder);
+    const auto outputPosition = initialSchema.find(outputPlaceholder);
+    if (outputPosition != std::string::npos) {
+        initialSchema.replace(outputPosition, outputPlaceholder.size(), jsonEscape(initialOutput));
+    }
+    const bool schemaRegistered = pl::modmenu::setConfigSchemaJson(kModuleId, initialSchema);
+    if (schemaRegistered) {
+        std::lock_guard<std::mutex> lock(gBotOutputMutex);
+        gLastBotOutputText = initialOutput;
+    }
     if (!schemaRegistered) {
         // Keep the original Bot V1 controls even when V2 categories are rejected.
         Bot::get().log("V2 schema unavailable; original Bot controls remain active");
@@ -857,6 +1003,12 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
 }
 void Hud::disable() {
     gRuntimeReady = false;
+    {
+        std::lock_guard<std::mutex> lock(gBotOutputMutex);
+        gSchemaTemplate.clear();
+        gLastBotOutputText.clear();
+    }
+    gBotOutputDirty.store(true, std::memory_order_release);
     gModId.clear();
     pl::modmenu::unregisterButton(kHudStopButtonId);
     pl::modmenu::unregisterButton(kHudPauseButtonId);
@@ -940,6 +1092,10 @@ void Hud::tick(sdk::Player *player) {
                 ++shown;
             }
         }
+    }
+
+    if (gBotOutputDirty.exchange(false, std::memory_order_acq_rel)) {
+        refreshBotOutputSchema();
     }
 
     pl::modmenu::submitDrawCommands(kModuleId, commands);
