@@ -5,6 +5,7 @@
 #include <cmath>
 #include <charconv>
 #include <fstream>
+#include <initializer_list>
 #include <span>
 #include <string>
 #include <vector>
@@ -23,6 +24,11 @@ namespace levibatone::bot {
 namespace {
 
 constexpr const char *kModuleId = "levibatone.status";
+constexpr const char *kVisualModuleId = "levibatone.visual";
+constexpr const char *kHudModuleId = "levibatone.hud";
+constexpr const char *kPathfindModuleId = "levibatone.pathfind";
+constexpr const char *kParkourModuleId = "levibatone.parkour";
+constexpr const char *kSchematicModuleId = "levibatone.schematic";
 constexpr const char *kStopButtonId = "levibatone.stop";
 constexpr const char *kCommandKey = "command";
 constexpr const char *kShowKey = "show";
@@ -246,6 +252,140 @@ void onConfigChanged(std::string_view moduleId, std::string_view key, std::strin
     }
 }
 
+
+struct LegacyConfigEntry {
+    const char *key;
+    const char *title;
+    pl::modmenu::ConfigType type;
+    const char *defaultValue;
+    const char *minValue;
+    const char *maxValue;
+};
+
+bool registerLegacySettingsModule(
+    const char *moduleId,
+    const char *displayName,
+    const char *description,
+    std::initializer_list<LegacyConfigEntry> entries) {
+    auto module = pl::modmenu::ModuleBuilder(moduleId, displayName);
+    module.modId(gModId)
+        .description(description)
+        .defaultEnabled(true)
+        .onConfigChanged(onConfigChanged);
+
+    for (const auto &entry : entries) {
+        module.config(entry.key, entry.title, entry.type,
+                      entry.defaultValue, entry.minValue, entry.maxValue);
+    }
+    return module.registerModule();
+}
+
+// Compatibility modules use the exact ModuleBuilder + config() mechanism
+// used by the original LeviBatone menu. They are registered only when the
+// V2 category schema is rejected by the installed Preloader.
+bool registerLegacySettingsModules() {
+    bool ok = true;
+
+    const bool visualOk = registerLegacySettingsModule(
+        kVisualModuleId, "Customize Visual",
+        "Visual appearance, colors, text scale, and debug overlay.",
+        {
+            {"hudScale", "HUD text scale", pl::modmenu::ConfigType::SliderFloat, "1.0", "0.6", "2.5"},
+            {"debugScale", "Debug text scale", pl::modmenu::ConfigType::SliderFloat, "1.0", "0.6", "2.5"},
+            {"debugEnabled", "Enable debug overlay", pl::modmenu::ConfigType::Toggle, "false", "", ""},
+            {"debugShowPosition", "Show player position", pl::modmenu::ConfigType::Toggle, "true", "", ""},
+            {"debugShowRotation", "Show player rotation", pl::modmenu::ConfigType::Toggle, "true", "", ""},
+            {"debugShowStateVector", "Show state vector", pl::modmenu::ConfigType::Toggle, "true", "", ""},
+            {"debugShowActorFlags", "Show actor flags", pl::modmenu::ConfigType::Toggle, "true", "", ""},
+            {"debugShowTurnProbe", "Show turn-delta probe", pl::modmenu::ConfigType::Toggle, "true", "", ""},
+            {"hudAccentColor", "HUD accent color", pl::modmenu::ConfigType::Color, "#55FF55", "", ""},
+            {"hudTextColor", "HUD text color", pl::modmenu::ConfigType::Color, "#FFFFFF", "", ""},
+            {"hudInfoColor", "HUD information color", pl::modmenu::ConfigType::Color, "#AAAAAA", "", ""},
+            {"hudOutputColor", "Command output color", pl::modmenu::ConfigType::Color, "#FFFF00", "", ""},
+            {"debugTextColor", "Debug text color", pl::modmenu::ConfigType::Color, "#FFFFFF", "", ""}
+        });
+    ok = visualOk && ok;
+
+    const bool hudOk = registerLegacySettingsModule(
+        kHudModuleId, "HUD",
+        "HUD visibility, position, size, command output, and Start / Stop button.",
+        {
+            {"show", "Show HUD", pl::modmenu::ConfigType::Toggle, "true", "", ""},
+            {"hudX", "HUD X position", pl::modmenu::ConfigType::SliderInt, "12", "0", "4096"},
+            {"hudY", "HUD Y position", pl::modmenu::ConfigType::SliderInt, "12", "0", "4096"},
+            {"hudWidth", "HUD width", pl::modmenu::ConfigType::SliderInt, "300", "120", "1200"},
+            {"hudHeight", "HUD height", pl::modmenu::ConfigType::SliderInt, "80", "40", "500"},
+            {"hudShowCommandOutput", "Show command output", pl::modmenu::ConfigType::Toggle, "true", "", ""},
+            {"showStartStopButton", "Show Start / Stop button", pl::modmenu::ConfigType::Toggle, "true", "", ""},
+            {"stopButtonWidth", "Start / Stop button width", pl::modmenu::ConfigType::SliderFloat, "1.4", "0.6", "4.0"},
+            {"stopButtonHeight", "Start / Stop button height", pl::modmenu::ConfigType::SliderFloat, "1.0", "0.6", "2.0"},
+            {"debugX", "Debug X position", pl::modmenu::ConfigType::SliderInt, "12", "0", "4096"},
+            {"debugY", "Debug Y position", pl::modmenu::ConfigType::SliderInt, "220", "0", "4096"},
+            {"debugWidth", "Debug width", pl::modmenu::ConfigType::SliderInt, "360", "120", "1200"},
+            {"debugHeight", "Debug height", pl::modmenu::ConfigType::SliderInt, "220", "40", "700"}
+        });
+    ok = hudOk && ok;
+
+    const bool pathfindOk = registerLegacySettingsModule(
+        kPathfindModuleId, "Pathfind",
+        "Pathfinding permissions, costs, scan distance, follow, and search limits.",
+        {
+            {"allowBreak", "Allow breaking blocks", pl::modmenu::ConfigType::Toggle, "true", "", ""},
+            {"allowPlace", "Allow placing blocks", pl::modmenu::ConfigType::Toggle, "true", "", ""},
+            {"allowSprint", "Allow sprint", pl::modmenu::ConfigType::Toggle, "true", "", ""},
+            {"allowDownward", "Allow mining downward", pl::modmenu::ConfigType::Toggle, "true", "", ""},
+            {"maxFallHeightNoWater", "Maximum safe fall height", pl::modmenu::ConfigType::SliderInt, "3", "0", "8"},
+            {"costHeuristic", "Path heuristic", pl::modmenu::ConfigType::SliderFloat, "3.563", "1.0", "8.0"},
+            {"blockPlacementPenalty", "Block placement penalty", pl::modmenu::ConfigType::SliderFloat, "20", "0", "100"},
+            {"blockBreakAdditionalPenalty", "Block break penalty", pl::modmenu::ConfigType::SliderFloat, "2", "0", "20"},
+            {"jumpPenalty", "Jump penalty", pl::modmenu::ConfigType::SliderFloat, "2", "0", "20"},
+            {"walkOnWaterOnePenalty", "Walking on water penalty", pl::modmenu::ConfigType::SliderFloat, "3", "0", "20"},
+            {"mineGoalUpdateInterval", "Mining scan update interval", pl::modmenu::ConfigType::SliderInt, "5", "1", "40"},
+            {"movementTimeoutTicks", "Movement timeout ticks", pl::modmenu::ConfigType::SliderInt, "100", "20", "500"},
+            {"maxNodes", "Maximum pathfinding nodes", pl::modmenu::ConfigType::SliderInt, "15000", "1000", "50000"},
+            {"primaryTimeoutMs", "Primary search timeout (ms)", pl::modmenu::ConfigType::SliderInt, "300", "50", "2000"},
+            {"failureTimeoutMs", "Failure search timeout (ms)", pl::modmenu::ConfigType::SliderInt, "1500", "100", "5000"},
+            {"mineScanRadius", "Mining scan radius", pl::modmenu::ConfigType::SliderInt, "24", "4", "64"},
+            {"followRadius", "Follow distance", pl::modmenu::ConfigType::SliderInt, "3", "0", "16"},
+            {"followRange", "Follow search range", pl::modmenu::ConfigType::SliderInt, "30", "8", "128"},
+            {"followUpdateInterval", "Follow update interval", pl::modmenu::ConfigType::SliderInt, "10", "1", "100"},
+            {"exploreForBlocks", "Explore when target is not found", pl::modmenu::ConfigType::Toggle, "true", "", ""},
+            {"farmReplant", "Replant crops after harvesting", pl::modmenu::ConfigType::Toggle, "true", "", ""}
+        });
+    ok = pathfindOk && ok;
+
+    const bool parkourOk = registerLegacySettingsModule(
+        kParkourModuleId, "Parkour",
+        "Automatic parkour and diagonal movement settings.",
+        {
+            {"allowParkour", "Enable parkour", pl::modmenu::ConfigType::Toggle, "false", "", ""},
+            {"parkourMaxJumpBlocks", "Maximum parkour jump distance", pl::modmenu::ConfigType::SliderInt, "4", "2", "4"},
+            {"allowDiagonalAscend", "Allow diagonal ascending", pl::modmenu::ConfigType::Toggle, "false", "", ""},
+            {"allowDiagonalDescend", "Allow diagonal descending", pl::modmenu::ConfigType::Toggle, "false", "", ""}
+        });
+    ok = parkourOk && ok;
+
+    const bool schematicOk = registerLegacySettingsModule(
+        kSchematicModuleId, "Schematics",
+        "Schematic loading and structure building options. Commands: build list, build <file>, build status, build pause, build resume, build skip.",
+        {
+            {"schematicSkipAir", "Skip air cells", pl::modmenu::ConfigType::Toggle, "false", "", ""},
+            {"schematicMaxBlocks", "Maximum schematic cells", pl::modmenu::ConfigType::SliderInt, "100000", "1000", "200000"},
+            {"schematicPlaceCooldownTicks", "Placement cooldown (ticks)", pl::modmenu::ConfigType::SliderInt, "4", "1", "20"}
+        });
+    ok = schematicOk && ok;
+
+    return ok;
+}
+
+void unregisterLegacySettingsModules() {
+    pl::modmenu::unregisterModule(kVisualModuleId);
+    pl::modmenu::unregisterModule(kHudModuleId);
+    pl::modmenu::unregisterModule(kPathfindModuleId);
+    pl::modmenu::unregisterModule(kParkourModuleId);
+    pl::modmenu::unregisterModule(kSchematicModuleId);
+}
+
 void submitEditorElements() {
     const Settings &settings = Settings::get();
     const std::array<pl::modmenu::HudEditorElement, 2> editorElements{{
@@ -386,7 +526,9 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
         .description("LeviBatone bot controls. Open the categories inside this module to customize visuals, HUD, pathfinding, and parkour.")
         .defaultEnabled(true)
         .onToggle(onToggle)
-        .onConfigChanged(onConfigChanged);
+        .onConfigChanged(onConfigChanged)
+        .config(kShowKey, "Show HUD", pl::modmenu::ConfigType::Toggle, "true")
+        .config(kCommandKey, "Command", pl::modmenu::ConfigType::Text, "");
 
     if (!botModule.registerModule()) return false;
 
@@ -469,8 +611,14 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     addSliderInt(schema, settings, "schematic", "schematicPlaceCooldownTicks", "Placement cooldown (ticks)", 4, 1, 20);
 
     if (!pl::modmenu::setConfigSchemaJson(kModuleId, schema.toJson())) {
-        pl::modmenu::unregisterModule(kModuleId);
-        return false;
+        // Never remove the Bot module just because the newer schema is not
+        // accepted. The original V1 ModuleBuilder controls above remain usable.
+        Bot::get().log("V2 schema unavailable; loading original-style settings modules");
+        if (!registerLegacySettingsModules()) {
+            Bot::get().log("warning: one or more compatibility modules failed to register");
+        }
+    } else {
+        Bot::get().log("Bot categories registered");
     }
 
     submitEditorElements();
@@ -479,6 +627,7 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
 void Hud::disable() {
     gModId.clear();
     pl::modmenu::unregisterButton(kStopButtonId);
+    unregisterLegacySettingsModules();
     pl::modmenu::unregisterModule(kModuleId);
     pl::modmenu::clearConfigSchema(kModuleId);
 }
