@@ -35,6 +35,7 @@ constexpr const char *kShowKey = "show";
 constexpr const char *kFontId = "levibatone.font";
 
 bool gShow = true;
+bool gRuntimeReady = false;
 std::string gPendingCommand;
 std::string gModId;
 
@@ -101,6 +102,10 @@ bool registerStartStopButton(const std::string &modId) {
             if (bot.mode() != Bot::Mode::Idle || bot.executorHasPath()) {
                 bot.stop();
                 bot.log("bot stopped");
+                return;
+            }
+            if (!gRuntimeReady) {
+                bot.log("menu is available, but bot runtime is disabled: required Minecraft signatures/hooks are not ready");
                 return;
             }
 
@@ -558,12 +563,17 @@ void appendDebugDrawCommands(sdk::Player *player, std::vector<pl::modmenu::DrawC
 
 } // namespace
 
+void Hud::setRuntimeReady(bool ready) {
+    gRuntimeReady = ready;
+}
+
 bool Hud::enable(const std::string &modId, const std::string &fontPath) {
+    gRuntimeReady = false;
     gModId = modId;
     const auto fontData = readFileBytes(fontPath);
     if (!fontData.empty()) pl::modmenu::registerFont(kFontId, fontData);
 
-    auto botModule = pl::modmenu::ModuleBuilder(kModuleId, "Bot");
+    auto botModule = pl::modmenu::ModuleBuilder(kModuleId, "LeviBatone");
     botModule.modId(modId)
         .description("Main bot control. Enable the separate Customize Visual, HUD, Pathfind, Parkour, and Schematics modules in LeviLauncher's Modules list to activate each feature.")
         .defaultEnabled(true)
@@ -672,6 +682,7 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     return registerStartStopButton(modId);
 }
 void Hud::disable() {
+    gRuntimeReady = false;
     gModId.clear();
     pl::modmenu::unregisterButton(kStopButtonId);
     unregisterLegacySettingsModules();
