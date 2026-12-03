@@ -1,6 +1,7 @@
 #include "Runtime.hpp"
 
 #include <string>
+#include <utility>
 
 #include <pl/Mod.hpp>
 
@@ -22,17 +23,17 @@ ll::mod::NativeMod *self = nullptr;
 
 std::string missingSignatures() {
     std::string missing;
-    static const memory::SignatureId kRequired[] = {
-        memory::SignatureId::NormalTick,
-        memory::SignatureId::ClientInstanceUpdate,
-        memory::SignatureId::ClientInstanceGetLocalPlayer,
-        memory::SignatureId::BlockSourceGetBlock,
-        memory::SignatureId::LocalPlayerApplyTurnDelta,
+    static const std::pair<memory::SignatureId, const char *> kRequired[] = {
+        {memory::SignatureId::NormalTick, "NormalTick"},
+        {memory::SignatureId::ClientInstanceUpdate, "ClientInstanceUpdate"},
+        {memory::SignatureId::ClientInstanceGetLocalPlayer, "ClientInstanceGetLocalPlayer"},
+        {memory::SignatureId::BlockSourceGetBlock, "BlockSourceGetBlock"},
+        {memory::SignatureId::LocalPlayerApplyTurnDelta, "LocalPlayerApplyTurnDelta"},
     };
-    for (const auto id : kRequired) {
+    for (const auto &[id, name] : kRequired) {
         if (memory::resolve(id) != 0) continue;
         if (!missing.empty()) missing += ", ";
-        missing += std::to_string(static_cast<int>(id));
+        missing += name;
     }
     return missing;
 }
@@ -75,7 +76,7 @@ bool enable() {
     const std::string missing = missingSignatures();
     if (!missing.empty()) {
         if (self) self->getLogger().warn(
-            "required native signatures are missing (ids: {}); LeviBatone menu remains available, "
+            "required native signatures are missing ({}); LeviBatone menu remains available, "
             "bot features disabled for this unverified client build", missing);
         memory::clear();
         return true;
