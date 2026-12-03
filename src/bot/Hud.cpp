@@ -591,7 +591,7 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
 
     auto botModule = pl::modmenu::ModuleBuilder(kModuleId, "LeviBatone");
     botModule.modId(modId)
-        .description("Main bot control. Enable the separate Customize Visual, HUD, Pathfind, Parkour, and Schematics modules in LeviLauncher's Modules list to activate each feature.")
+        .description("LeviBatone bot controls. Customize Visual, HUD, Pathfind, Parkour, and Schematics are subcategories inside this single module.")
         .defaultEnabled(true)
         .onToggle(onToggle)
         .onConfigChanged(onConfigChanged)
@@ -639,6 +639,8 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     addSliderInt(schema, settings, "hud", "hudHeight", "HUD height", 80, 40, 500, 4);
     addToggle(schema, settings, "hud", "hudShowCommandOutput", "Show command output", true);
     addToggle(schema, settings, "hud", "showStartStopButton", "Show Start / Stop button", true);
+    addInfo(schema, "hud", "startStopPositionInfo", "Button position",
+             "Open LeviLauncher HUD Editor and drag the actual START / STOP overlay button, just like the debug overlay.");
     addSliderFloat(schema, settings, "hud", "stopButtonWidth", "Start / Stop button width", "1.4", "0.6", "4.0", "0.1");
     addSliderFloat(schema, settings, "hud", "stopButtonHeight", "Start / Stop button height", "1.0", "0.6", "2.0", "0.1");
     addSliderInt(schema, settings, "hud", "debugX", "Debug X position", 12, 0, 4096);
