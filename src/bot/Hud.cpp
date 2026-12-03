@@ -94,6 +94,10 @@ bool registerStartStopButton(const std::string &modId) {
             if (event != pl::modmenu::ButtonEvent::Click) return;
 
             Bot &bot = Bot::get();
+            if (!gShow) {
+                bot.log("enable Bot module before starting a task");
+                return;
+            }
             if (bot.mode() != Bot::Mode::Idle || bot.executorHasPath()) {
                 bot.stop();
                 bot.log("bot stopped");
@@ -124,6 +128,10 @@ void submitEditorElements();
 void onToggle(std::string_view moduleId, bool enabled) {
     (void)moduleId;
     gShow = enabled;
+    if (!enabled && (Bot::get().mode() != Bot::Mode::Idle || Bot::get().executorHasPath())) {
+        Bot::get().stop();
+        Bot::get().log("Bot module disabled; active task stopped");
+    }
 }
 
 void onModuleToggle(std::string_view moduleId, bool enabled) {
@@ -313,9 +321,9 @@ bool registerLegacySettingsModule(
     return module.registerModule();
 }
 
-// Compatibility modules use the exact ModuleBuilder + config() mechanism
-// used by the original LeviBatone menu. They are registered only when the
-// V2 category schema is rejected by the installed Preloader.
+// These standalone modules use the original ModuleBuilder + config()
+// mechanism. They remain separate toggleable entries even when the launcher
+// also supports V2 categories inside the parent Bot module.
 bool registerLegacySettingsModules() {
     bool ok = true;
 
@@ -557,7 +565,7 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
 
     auto botModule = pl::modmenu::ModuleBuilder(kModuleId, "Bot");
     botModule.modId(modId)
-        .description("LeviBatone bot controls. Open the categories inside this module to customize visuals, HUD, pathfinding, and parkour.")
+        .description("Main bot control. Enable the separate Customize Visual, HUD, Pathfind, Parkour, and Schematics modules in LeviLauncher's Modules list to activate each feature.")
         .defaultEnabled(true)
         .onToggle(onToggle)
         .onConfigChanged(onConfigChanged)
@@ -689,7 +697,9 @@ void Hud::tick(sdk::Player *player) {
     appendDebugDrawCommands(player, commands);
 
     if (gShow && settings.getBool("moduleHudEnabled", false)) {
-        const float scale = static_cast<float>(std::clamp(settings.getDouble("hudScale", 1.0), 0.6, 2.5));
+        const float scale = settings.getBool("moduleVisualEnabled", false)
+                                 ? static_cast<float>(std::clamp(settings.getDouble("hudScale", 1.0), 0.6, 2.5))
+                                 : 1.0f;
         const float x = clampHudX(static_cast<float>(settings.getInt("hudX", 12)), surface);
         const float y = clampHudY(static_cast<float>(settings.getInt("hudY", 12)), surface);
         const float step = 14.0f * scale;
