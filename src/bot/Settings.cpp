@@ -153,7 +153,7 @@ std::vector<std::string> Settings::set(std::string_view key, std::string_view va
         return true;
     }();
     const bool isCommandText = keyText == "command" && value.size() <= 256 &&
-        value.find_first_of("\\r\\n") == std::string_view::npos;
+        value.find_first_of("\r\n") == std::string_view::npos;
     if (!isBool && !isNumber && !isColor && !isCommandText) {
         return {std::string("invalid value: ") + std::string(value)};
     }
