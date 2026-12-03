@@ -382,6 +382,12 @@ void onConfigChanged(std::string_view moduleId, std::string_view key, std::strin
             Bot::get().log("Pathfind submodule disabled; active path task stopped");
         }
     }
+    if (key == "moduleParkourEnabled" && !settingBool(value)) {
+        if (Bot::get().mode() != Bot::Mode::Idle && Bot::get().mode() != Bot::Mode::Build) {
+            Bot::get().stop();
+            Bot::get().log("Parkour submodule disabled; active path task stopped so no queued parkour jump is executed");
+        }
+    }
     if (key == "moduleSchematicEnabled" && !settingBool(value) &&
         Bot::get().mode() == Bot::Mode::Build) {
         Bot::get().stop();
