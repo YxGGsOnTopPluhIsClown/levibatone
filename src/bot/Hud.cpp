@@ -83,7 +83,7 @@ bool registerStartStopButton(const std::string &modId) {
     const float height = static_cast<float>(std::clamp(settings.getDouble("stopButtonHeight", 1.0), 0.6, 2.0));
     return pl::modmenu::ButtonBuilder(kStopButtonId, "Start / Stop Bot")
         .modId(modId)
-        .moduleId(kHudModuleId)
+        .moduleId(kModuleId)
         .label("START / STOP")
         .androidKeyCode(0)
         .behavior(pl::modmenu::ButtonBehavior::Click)
@@ -286,10 +286,22 @@ void onConfigChanged(std::string_view moduleId, std::string_view key, std::strin
     for (const auto &line : feedback) Bot::get().log(line);
 
     if (key == "stopButtonWidth" || key == "stopButtonHeight" ||
-        key == "showStartStopButton") {
-        // Preloader exposes button size controls; its floating-button position
-        // is managed by the launcher's button placement UI.
+        key == "showStartStopButton" || key == "moduleHudEnabled") {
+        // The external button belongs to the parent LeviBatone module.
+        // LeviLauncher's HUD Editor can drag its actual overlay position.
         registerStartStopButton(gModId);
+    }
+
+    if (key == "modulePathfindEnabled" && !settingBool(value)) {
+        if (Bot::get().mode() != Bot::Mode::Idle && Bot::get().mode() != Bot::Mode::Build) {
+            Bot::get().stop();
+            Bot::get().log("Pathfind submodule disabled; active path task stopped");
+        }
+    }
+    if (key == "moduleSchematicEnabled" && !settingBool(value) &&
+        Bot::get().mode() == Bot::Mode::Build) {
+        Bot::get().stop();
+        Bot::get().log("Schematics submodule disabled; active build stopped");
     }
     if (key == "hudX" || key == "hudY" || key == "hudWidth" || key == "hudHeight" ||
         key == "debugX" || key == "debugY" || key == "debugWidth" || key == "debugHeight") {
@@ -570,6 +582,10 @@ void Hud::setRuntimeReady(bool ready) {
 bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     gRuntimeReady = false;
     gModId = modId;
+
+    // Clean up independently registered modules from older LeviBatone builds.
+    // The current UI keeps these as categories inside the single parent module.
+    unregisterLegacySettingsModules();
     const auto fontData = readFileBytes(fontPath);
     if (!fontData.empty()) pl::modmenu::registerFont(kFontId, fontData);
 
@@ -598,6 +614,8 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
                    pl::modmenu::ConfigControlTypeV2::Text, "", {}, {}, {},
                    "Type a command here. It will NOT run until you press the floating START / STOP button.");
 
+    addToggle(schema, settings, "visual", "moduleVisualEnabled", "Enable Customize Visual", false,
+              "Turn this submodule ON to apply custom colors, scaling, and debug overlay settings.");
     addSliderFloat(schema, settings, "visual", "hudScale", "HUD text scale", "1.0", "0.6", "2.5", "0.1");
     addSliderFloat(schema, settings, "visual", "debugScale", "Debug text scale", "1.0", "0.6", "2.5", "0.1");
     addToggle(schema, settings, "visual", "debugEnabled", "Enable debug overlay", false);
@@ -612,6 +630,8 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     addColor(schema, settings, "visual", "hudOutputColor", "Command output color", "#FFFF00");
     addColor(schema, settings, "visual", "debugTextColor", "Debug text color", "#FFFFFF");
 
+    addToggle(schema, settings, "hud", "moduleHudEnabled", "Enable HUD submodule", false,
+              "Turn this ON to show the HUD and the draggable START / STOP overlay button.");
     addToggle(schema, settings, "hud", kShowKey, "Show HUD", true);
     addSliderInt(schema, settings, "hud", "hudX", "HUD X position", 12, 0, 4096);
     addSliderInt(schema, settings, "hud", "hudY", "HUD Y position", 12, 0, 4096);
@@ -626,6 +646,8 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     addSliderInt(schema, settings, "hud", "debugWidth", "Debug width", 360, 120, 1200, 4);
     addSliderInt(schema, settings, "hud", "debugHeight", "Debug height", 220, 40, 700, 4);
 
+    addToggle(schema, settings, "pathfind", "modulePathfindEnabled", "Enable Pathfind submodule", false,
+              "Turn this ON before using goto, mine, getto, farm, follow, or explore.");
     addToggle(schema, settings, "pathfind", "allowBreak", "Allow breaking blocks", true);
     addToggle(schema, settings, "pathfind", "allowPlace", "Allow placing blocks", true);
     addToggle(schema, settings, "pathfind", "allowSprint", "Allow sprint", true);
@@ -648,11 +670,15 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     addToggle(schema, settings, "pathfind", "exploreForBlocks", "Explore when target is not found", true);
     addToggle(schema, settings, "pathfind", "farmReplant", "Replant crops after harvesting", true);
 
+    addToggle(schema, settings, "parkour", "moduleParkourEnabled", "Enable Parkour submodule", false,
+              "Turn this ON to allow parkour movement. The Enable parkour setting below controls whether jumps are used.");
     addToggle(schema, settings, "parkour", "allowParkour", "Enable parkour", false);
     addSliderInt(schema, settings, "parkour", "parkourMaxJumpBlocks", "Maximum parkour jump distance", 4, 2, 4);
     addToggle(schema, settings, "parkour", "allowDiagonalAscend", "Allow diagonal ascending", false);
     addToggle(schema, settings, "parkour", "allowDiagonalDescend", "Allow diagonal descending", false);
 
+    addToggle(schema, settings, "schematic", "moduleSchematicEnabled", "Enable Schematics submodule", false,
+              "Turn this ON before using build commands.");
     addInfo(schema, "schematic", "schematicFileInfo", "Schematic files",
              "Put .litematic or .mcstructure files in the LeviBatone mod data folder. Use build list to list files.");
     addInfo(schema, "schematic", "schematicCommandsInfo", "Build commands",
@@ -670,13 +696,8 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
         Bot::get().log("Bot categories registered");
     }
 
-    // These are real entries in LeviLauncher's Modules list. V2 categories are
-    // only settings pages and do not create independent toggleable modules.
-    // Register them unconditionally so all five are visible in every launcher
-    // version that supports the original ModuleBuilder API.
-    if (!registerLegacySettingsModules()) {
-        Bot::get().log("warning: one or more feature modules failed to register");
-    }
+    // All feature switches live inside the single LeviBatone module as V2
+    // subcategories. Do not register separate top-level duplicate modules.
 
     submitEditorElements();
     return registerStartStopButton(modId);
