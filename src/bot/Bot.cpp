@@ -419,6 +419,17 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
 
     if (command == "status") {
         feedback.push_back("mode: " + modeLabel());
+        feedback.push_back(std::string("camera-turn hook: ") +
+                           (core::actions.applyTurnDelta ? "ready" : "missing"));
+        feedback.push_back(std::string("GameMode instance: ") +
+                           (core::actions.mode() ? "captured" :
+                            "not captured - manually break or place one block"));
+        feedback.push_back(std::string("block-break hook: ") +
+                           (core::actions.startDestroy.load(std::memory_order_acquire)
+                                ? "ready" : "waiting for manual block break"));
+        feedback.push_back(std::string("block-place hook: ") +
+                           (core::actions.startBuild.load(std::memory_order_acquire)
+                                ? "ready" : "waiting for manual block placement"));
         if (mGoal) {
             feedback.push_back("goal: " + std::to_string(mGoal->x) + " " + std::to_string(mGoal->y) + " " +
                                std::to_string(mGoal->z));
