@@ -39,6 +39,7 @@ const std::unordered_map<std::string, std::string> kDefaults{
     {"hudWidth", "300"},
     {"hudHeight", "80"},
     {"hudShowCommandOutput", "true"},
+    {"showStartStopButton", "true"},
     {"stopButtonWidth", "1.4"},
     {"stopButtonHeight", "1.0"},
     {"debugX", "12"},
