@@ -65,6 +65,11 @@ const std::unordered_map<std::string, std::string> kDefaults{
     {"debugShowTurnProbe", "true"},
     {"allowDiagonalAscend", "false"},
     {"allowDiagonalDescend", "false"},
+    {"moduleVisualEnabled", "false"},
+    {"moduleHudEnabled", "false"},
+    {"modulePathfindEnabled", "false"},
+    {"moduleParkourEnabled", "false"},
+    {"moduleSchematicEnabled", "false"},
 };
 
 bool parseBool(std::string_view value) {
@@ -83,6 +88,11 @@ Settings &Settings::get() {
 Settings::Settings() : mValues(kDefaults) {}
 
 bool Settings::getBool(std::string_view key, bool fallback) const {
+    // Parkour movement is unavailable until its LeviLauncher module is enabled.
+    if (key == "allowParkour") {
+        const auto moduleIt = mValues.find("moduleParkourEnabled");
+        if (moduleIt == mValues.end() || !parseBool(moduleIt->second)) return false;
+    }
     const auto it = mValues.find(std::string(key));
     return it == mValues.end() ? fallback : parseBool(it->second);
 }
