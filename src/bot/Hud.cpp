@@ -136,6 +136,12 @@ bool registerHudActionButtons(const std::string &modId) {
                 (void)value;
                 if (event != pl::modmenu::ButtonEvent::Click) return;
                 Bot &bot = Bot::get();
+                const Settings &settings = Settings::get();
+                if (!settings.getBool("moduleHudEnabled", false) ||
+                    !settings.getBool("showStopButton", true)) {
+                    bot.log("STOP button is OFF in LeviBatone > HUD");
+                    return;
+                }
                 const bool active = bot.mode() != Bot::Mode::Idle || bot.executorHasPath();
                 bot.stop();
                 bot.log(active ? "bot stopped" : "nothing to stop");
@@ -162,6 +168,12 @@ bool registerHudActionButtons(const std::string &modId) {
                 (void)value;
                 if (event != pl::modmenu::ButtonEvent::Click) return;
                 Bot &bot = Bot::get();
+                const Settings &settings = Settings::get();
+                if (!settings.getBool("moduleHudEnabled", false) ||
+                    !settings.getBool("showPauseResumeButton", true)) {
+                    bot.log("PAUSE / RESUME button is OFF in LeviBatone > HUD");
+                    return;
+                }
                 if (bot.isPaused()) bot.resume();
                 else bot.pause();
             })
@@ -176,9 +188,18 @@ void submitEditorElements();
 void onToggle(std::string_view moduleId, bool enabled) {
     (void)moduleId;
     gShow = enabled;
-    if (!enabled && (Bot::get().mode() != Bot::Mode::Idle || Bot::get().executorHasPath())) {
-        Bot::get().stop();
-        Bot::get().log("Bot module disabled; active task stopped");
+
+    // LeviLauncher refreshes external floating buttons when the parent module
+    // changes state. Re-register before the parent module becomes visible again.
+    if (enabled) {
+        registerHudActionButtons(gModId);
+    } else {
+        pl::modmenu::unregisterButton(kHudStopButtonId);
+        pl::modmenu::unregisterButton(kHudPauseButtonId);
+        if (Bot::get().mode() != Bot::Mode::Idle || Bot::get().executorHasPath()) {
+            Bot::get().stop();
+            Bot::get().log("LeviBatone disabled; active task stopped");
+        }
     }
 }
 
@@ -323,7 +344,10 @@ void onConfigChanged(std::string_view moduleId, std::string_view key, std::strin
         return;
     }
     if (key == kShowKey) {
-        gShow = settingBool(value);
+        // The legacy "Show HUD" option controls only the status overlay,
+        // never the enabled state of the parent LeviBatone module.
+        const auto feedback = Settings::get().set("hudVisible", settingBool(value) ? "true" : "false");
+        for (const auto &line : feedback) Bot::get().log(line);
         return;
     }
 
@@ -670,6 +694,8 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     startNode.type = pl::modmenu::ConfigControlTypeV2::Button;
     startNode.actionValue = "true";
     schema.node(std::move(startNode));
+    addInfo(schema, "bot", "botRuntimeInfo", "Runtime requirements",
+             "START requires verified native tick, player, block lookup, and camera-turn hooks. If START reports hooks are not ready, this Minecraft build needs verified signatures. After joining a world, manually break or place one block once so LeviBatone can capture the GameMode instance used by mining and building.");
 
     addToggle(schema, settings, "visual", "moduleVisualEnabled", "Enable Customize Visual", false,
               "Turn this submodule ON to apply custom colors, scaling, and debug overlay settings.");
@@ -689,7 +715,8 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
 
     addToggle(schema, settings, "hud", "moduleHudEnabled", "Enable HUD submodule", false,
               "Turn this ON to show the HUD and the draggable START / STOP overlay button.");
-    addToggle(schema, settings, "hud", kShowKey, "Show HUD", true);
+    addToggle(schema, settings, "hud", "hudVisible", "Show HUD", true,
+              "Hide or show only the status overlay. This does not disable LeviBatone or its command buttons.");
     addSliderInt(schema, settings, "hud", "hudX", "HUD X position", 12, 0, 4096);
     addSliderInt(schema, settings, "hud", "hudY", "HUD Y position", 12, 0, 4096);
     addSliderInt(schema, settings, "hud", "hudWidth", "HUD width", 300, 120, 1200, 4);
@@ -704,7 +731,7 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     addSliderFloat(schema, settings, "hud", "pauseButtonWidth", "PAUSE / RESUME button width", "2.4", "0.6", "4.0", "0.1");
     addSliderFloat(schema, settings, "hud", "pauseButtonHeight", "PAUSE / RESUME button height", "1.0", "0.6", "2.0", "0.1");
     addInfo(schema, "hud", "hudActionButtonPositionInfo", "Button position",
-             "Open LeviLauncher HUD Editor and drag STOP and PAUSE / RESUME just like the debug overlay.");
+             "Open LeviLauncher HUD Editor and drag STOP and PAUSE / RESUME just like the debug overlay. If you change either Show toggle during a game session, toggle the main LeviBatone module OFF then ON once so LeviLauncher refreshes its floating buttons.");
     addSliderInt(schema, settings, "hud", "debugX", "Debug X position", 12, 0, 4096);
     addSliderInt(schema, settings, "hud", "debugY", "Debug Y position", 220, 0, 4096);
     addSliderInt(schema, settings, "hud", "debugWidth", "Debug width", 360, 120, 1200, 4);
@@ -793,7 +820,8 @@ void Hud::tick(sdk::Player *player) {
     // submitted together, so each overlay keeps its own visible commands.
     appendDebugDrawCommands(player, commands);
 
-    if (gShow && settings.getBool("moduleHudEnabled", false)) {
+    if (gShow && settings.getBool("moduleHudEnabled", false) &&
+        settings.getBool("hudVisible", true)) {
         const float scale = settings.getBool("moduleVisualEnabled", false)
                                  ? static_cast<float>(std::clamp(settings.getDouble("hudScale", 1.0), 0.6, 2.5))
                                  : 1.0f;
