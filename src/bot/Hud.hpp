@@ -11,6 +11,8 @@ namespace levibatone::bot {
 class Hud {
 public:
     static bool enable(const std::string &modId, const std::string &fontPath);
+    // Keeps menu registration available while native game hooks are unavailable.
+    static void setRuntimeReady(bool ready);
     static void disable();
     // Called once per tick from the player tick hook; refreshes both overlays.
     static void tick(sdk::Player *player);
