@@ -186,6 +186,17 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
         return {wasActive ? "cancelled" : "nothing to cancel"};
     }
 
+    const bool pathfindCommand =
+        command == "goto" || command == "mine" || command == "getto" ||
+        command == "getToBlock" || command == "farm" || command == "follow" ||
+        command == "explore";
+    if (pathfindCommand && !Settings::get().getBool("modulePathfindEnabled", false)) {
+        return {"Pathfind module is OFF. Enable Pathfind in LeviLauncher Modules first."};
+    }
+    if (command == "build" && !Settings::get().getBool("moduleSchematicEnabled", false)) {
+        return {"Schematics module is OFF. Enable Schematics in LeviLauncher Modules first."};
+    }
+
     if (command == "goto") {
         if (args.size() < 2) return {"usage: goto <x> [y] <z>"};
         Goal goal;
