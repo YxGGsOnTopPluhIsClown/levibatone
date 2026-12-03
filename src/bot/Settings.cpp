@@ -1,9 +1,11 @@
 #include "Settings.hpp"
 
 #include <charconv>
+#include <cctype>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <utility>
 
 namespace levibatone::bot {
 
@@ -40,6 +42,12 @@ const std::unordered_map<std::string, std::string> kDefaults{
     {"hudHeight", "80"},
     {"hudShowCommandOutput", "true"},
     {"showStartStopButton", "true"},
+    {"debugEnabled", "false"},
+    {"hudAccentColor", "#55FF55"},
+    {"hudTextColor", "#FFFFFF"},
+    {"hudInfoColor", "#AAAAAA"},
+    {"hudOutputColor", "#FFFF00"},
+    {"debugTextColor", "#FFFFFF"},
     {"stopButtonWidth", "1.4"},
     {"stopButtonHeight", "1.0"},
     {"debugX", "12"},
@@ -93,6 +101,11 @@ double Settings::getDouble(std::string_view key, double fallback) const {
     return (end && *end == '\0') ? parsed : fallback;
 }
 
+std::string Settings::getString(std::string_view key, std::string fallback) const {
+    const auto it = mValues.find(std::string(key));
+    return it == mValues.end() ? std::move(fallback) : it->second;
+}
+
 bool Settings::has(std::string_view key) const {
     return mValues.find(std::string(key)) != mValues.end();
 }
@@ -112,8 +125,14 @@ std::vector<std::string> Settings::set(std::string_view key, std::string_view va
         parsed = std::strtod(text.c_str(), &end);
         return end && *end == '\0' && end != text.c_str();
     }();
-    (void)isNumber;
-    if (!isBool && !isNumber) {
+    const bool isColor = [&] {
+        if ((value.size() != 7 && value.size() != 9) || value.front() != '#') return false;
+        for (std::size_t i = 1; i < value.size(); ++i) {
+            if (!std::isxdigit(static_cast<unsigned char>(value[i]))) return false;
+        }
+        return true;
+    }();
+    if (!isBool && !isNumber && !isColor) {
         return {std::string("invalid value: ") + std::string(value)};
     }
 
