@@ -41,6 +41,7 @@ bool gShow = true;
 bool gRuntimeReady = false;
 std::string gPendingCommand;
 std::string gModId;
+pl::modmenu::ModuleBuilder *gSchemaBackingModule = nullptr;
 
 std::vector<unsigned char> readFileBytes(const std::string &path) {
     std::ifstream file(path, std::ios::binary);
@@ -269,15 +270,50 @@ void addSchemaNode(pl::modmenu::ConfigSchemaBuilder &schema,
     if (type == pl::modmenu::ConfigControlTypeV2::Color) node.colorAlpha = false;
 
     if (key == kCommandKey) {
-        node.currentValue = gPendingCommand;
         node.placeholder = "goto 100 64 -200 | mine iron_ore | follow | build list";
         node.maxLength = 256;
-    } else if (key == kShowKey) {
-        node.currentValue = gShow ? "true" : "false";
-    } else {
-        node.currentValue = settings.getString(key, defaultValue);
     }
-    node.hasCurrentValue = true;
+
+    // Values belong to ModuleBuilder's V1 config entries, not to this static V2
+    // schema. Launcher rebuilds UnifiedMod when the menu is reopened; a
+    // current_value embedded here would otherwise overwrite the latest value
+    // with the value from the first registration.
+    node.currentValue.clear();
+    node.hasCurrentValue = false;
+
+    // Keep one backing entry for each V2 setting. SetRegisteredModuleConfig()
+    // updates this current_value before calling onConfigChanged(), so the
+    // Launcher can restore it when it recreates the module view.
+    if (gSchemaBackingModule && !key.empty() && key != kCommandKey) {
+        pl::modmenu::ConfigType legacyType = pl::modmenu::ConfigType::Text;
+        switch (type) {
+            case pl::modmenu::ConfigControlTypeV2::Toggle:
+                legacyType = pl::modmenu::ConfigType::Toggle;
+                break;
+            case pl::modmenu::ConfigControlTypeV2::SliderInt:
+                legacyType = pl::modmenu::ConfigType::SliderInt;
+                break;
+            case pl::modmenu::ConfigControlTypeV2::SliderFloat:
+                legacyType = pl::modmenu::ConfigType::SliderFloat;
+                break;
+            case pl::modmenu::ConfigControlTypeV2::Color:
+                legacyType = pl::modmenu::ConfigType::Color;
+                break;
+            case pl::modmenu::ConfigControlTypeV2::Text:
+                legacyType = pl::modmenu::ConfigType::Text;
+                break;
+            case pl::modmenu::ConfigControlTypeV2::Button:
+                legacyType = pl::modmenu::ConfigType::Button;
+                break;
+            default:
+                legacyType = pl::modmenu::ConfigType::Text;
+                break;
+        }
+        gSchemaBackingModule->config(
+            key, title, legacyType, settings.getString(key, defaultValue),
+            minValue, maxValue);
+    }
+
     schema.node(std::move(node));
 }
 
@@ -347,12 +383,15 @@ std::uint32_t settingColor(const Settings &settings, const std::string &key,
 void onConfigChanged(std::string_view moduleId, std::string_view key, std::string_view value) {
     (void)moduleId;
     if (key == kCommandKey) {
-        // Editing the text field only stages a command. It runs only when
-        // the START button directly below this field is pressed.
+        // Keep the staged command in both the native V1 config entry and the
+        // mod's persistent settings file. The V2 node deliberately has no
+        // current_value so it cannot override this live value on menu reopen.
         gPendingCommand = std::string(value);
+        (void)Settings::get().set(kCommandKey, value);
         return;
     }
     if (key == kStartCommandKey) {
+        gPendingCommand = Settings::get().getString(kCommandKey, gPendingCommand);
         startPendingCommand();
         return;
     }
@@ -686,12 +725,13 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
         .onToggle(onToggle)
         .onConfigChanged(onConfigChanged)
         .config(kShowKey, "Show HUD", pl::modmenu::ConfigType::Toggle, "true")
-        .config(kCommandKey, "Command", pl::modmenu::ConfigType::Text, "")
+        .config(kCommandKey, "Command", pl::modmenu::ConfigType::Text,
+                Settings::get().getString(kCommandKey, ""))
         .config(kStartCommandKey, "START", pl::modmenu::ConfigType::Button, "true");
 
-    if (!botModule.registerModule()) return false;
-
     const Settings &settings = Settings::get();
+    gSchemaBackingModule = &botModule;
+    gPendingCommand = settings.getString(kCommandKey, gPendingCommand);
     pl::modmenu::ConfigSchemaBuilder schema;
     schema.defaultCategory("bot")
         .category("bot", "Bot", "Command input and bot control.")
@@ -797,6 +837,9 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
               "When enabled, air cells in the schematic are ignored instead of clearing existing blocks.");
     addSliderInt(schema, settings, "schematic", "schematicMaxBlocks", "Maximum schematic cells", 100000, 1000, 200000, 1000);
     addSliderInt(schema, settings, "schematic", "schematicPlaceCooldownTicks", "Placement cooldown (ticks)", 4, 1, 20);
+
+    gSchemaBackingModule = nullptr;
+    if (!botModule.registerModule()) return false;
 
     const bool schemaRegistered = pl::modmenu::setConfigSchemaJson(kModuleId, schema.toJson());
     if (!schemaRegistered) {
