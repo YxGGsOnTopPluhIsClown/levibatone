@@ -44,7 +44,11 @@ const std::unordered_map<std::string, std::string> kDefaults{
     {"hudWidth", "300"},
     {"hudHeight", "80"},
     {"hudShowCommandOutput", "true"},
-    {"showStartStopButton", "true"},
+    {"showStartStopButton", "true"}, // retained for settings-file migration
+    {"showStopButton", "true"},
+    {"showPauseResumeButton", "true"},
+    {"pauseButtonWidth", "2.4"},
+    {"pauseButtonHeight", "1.0"},
     {"debugEnabled", "false"},
     {"hudAccentColor", "#55FF55"},
     {"hudTextColor", "#FFFFFF"},
