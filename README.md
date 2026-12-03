@@ -12,15 +12,16 @@ A Baritone-style pathfinding bot for **Minecraft: Bedrock Edition**, packaged as
 - **Movements** — walk, diagonal (corner-cut safe), ascend, fall, mine-down, pillar, bridge, ladder, swim, and configurable 2-4 block parkour. Parkour rejects unknown or dangerous gap floors and starts jumps before the edge.
 - **Block interaction** — breaks and places blocks through the game's own GameMode functions, honoring `allowBreak` / `allowPlace`
 - **Costs** — Baritone's exact ActionCosts model (walk 20/4.317, jump = fall(1.25) − fall(0.25), fall simulation, placement/break/jump penalties) and the 3.563 cost heuristic
-- **Bot module** — nested **Customize Visual**, **HUD**, **Pathfind**, **Parkour**, and **Schematics** settings categories. Commands are staged while typing and only run after pressing START; the same floating button stops an active task.
+- **Toggleable modules** — **Customize Visual**, **HUD**, **Pathfind**, **Parkour**, and **Schematics** appear as separate entries in LeviLauncher’s Modules list. Each starts OFF and must be enabled before its feature can run. The parent **Bot** module keeps the command field; commands are staged while typing and only run after pressing START; the same floating button stops an active task.
 - **Settings** — Baritone-named settings (`set allowBreak false`, `set maxNodes 20000`, ...)
 
 ## Install
 
 1. Build or download `LeviBatone.levipack` (see below).
 2. In LeviLauncher: **Mods → Add Mod**, import the `.levipack`.
-3. Launch the game, open the mod menu, enable **LeviBatone**.
-4. **Important:** interact with the world once (break or place any block) — the mod learns your GameMode instance from the first interaction, which unlocks bot block breaking/placing.
+3. Launch the game, enable **LeviBatone**, then open LeviLauncher’s **Modules** list.
+4. Turn ON the feature modules you plan to use: **HUD** for the overlay and START / STOP button, **Pathfind** for navigation/mining/follow/farm/explore, **Parkour** for parkour movement, **Schematics** for structure building, and **Customize Visual** for custom colors/scaling/debug overlay.
+5. **Important:** interact with the world once (break or place any block) — the mod learns your GameMode instance from the first interaction, which unlocks bot block breaking/placing.
 5. In the LeviBatone module, type a command into the *Command* field (for example `goto 100 64 -200` or `mine iron_ore`). Editing the field only stages the command; press the floating **START / STOP** button to run it. Press the same button again to stop the active task.
 
 ## Commands
