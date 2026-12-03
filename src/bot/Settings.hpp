@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -16,6 +17,7 @@ public:
     bool getBool(std::string_view key, bool fallback = false) const;
     int getInt(std::string_view key, int fallback = 0) const;
     double getDouble(std::string_view key, double fallback = 0.0) const;
+    std::string getString(std::string_view key, std::string fallback = {}) const;
 
     // Returns feedback lines ("key = value"); empty on unknown key.
     std::vector<std::string> set(std::string_view key, std::string_view value);
