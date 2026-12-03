@@ -145,14 +145,49 @@ void Bot::stop() {
     mFollowTarget = nullptr;
     mBuildCells.clear();
     mBuildCursor = 0;
-    mBuildPaused = false;
+    mBuildPaused.store(false, std::memory_order_release);
+    mPaused.store(false, std::memory_order_release);
+    mPauseCleanupPending.store(false, std::memory_order_release);
     mDirectPlaceTarget.reset();
     invalidatePendingResults();
     mExecutor.reset();
 }
 
+bool Bot::pause() {
+    if (mMode == Mode::Idle) {
+        log("no active task to pause");
+        return false;
+    }
+    if (mPaused.exchange(true, std::memory_order_acq_rel) ||
+        mBuildPaused.load(std::memory_order_acquire)) {
+        log("bot is already paused");
+        return false;
+    }
+    mPauseCleanupPending.store(true, std::memory_order_release);
+    log("bot paused");
+    return true;
+}
+
+bool Bot::resume() {
+    if (mMode == Mode::Idle) {
+        log("no active task to resume");
+        return false;
+    }
+    const bool wasPaused = mPaused.exchange(false, std::memory_order_acq_rel);
+    const bool wasBuildPaused = mBuildPaused.exchange(false, std::memory_order_acq_rel);
+    if (!wasPaused && !wasBuildPaused) {
+        log("bot is not paused");
+        return false;
+    }
+    log("bot resumed");
+    return true;
+}
+
 void Bot::onWorldLeft() {
     shutdownWorkers();
+    mPaused.store(false, std::memory_order_release);
+    mBuildPaused.store(false, std::memory_order_release);
+    mPauseCleanupPending.store(false, std::memory_order_release);
     mMode = Mode::Idle;
     mGoal.reset();
     mBlacklist.clear();
@@ -305,7 +340,7 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
                     std::to_string(mBuildCells.size()) + " | placed " +
                     std::to_string(mBuildPlaced) + " | broken " +
                     std::to_string(mBuildBroken) + " | skipped " +
-                    std::to_string(mBuildSkipped) + (mBuildPaused ? " | paused" : "")};
+                    std::to_string(mBuildSkipped) + (isPaused() ? " | paused" : "")};
         }
         if (subcommand == "pause") {
             if (mMode != Mode::Build) return {"no active schematic build"};
@@ -1058,6 +1093,15 @@ void Bot::onTick(sdk::Player *player) {
         }
         mLastTickPosition = currentPos;
     }
+
+    // Pause is handled on the game thread so movement input and in-progress
+    // block actions are safely released before the bot waits for resume.
+    if (mPauseCleanupPending.exchange(false, std::memory_order_acq_rel)) {
+        mExecutor.reset(player);
+        mDirectBreakTarget.reset();
+        mDirectPlaceTarget.reset();
+    }
+    if (mPaused.load(std::memory_order_acquire)) return;
 
     adoptPendingPath();
 
