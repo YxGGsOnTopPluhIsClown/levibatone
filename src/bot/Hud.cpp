@@ -30,7 +30,7 @@ constexpr const char *kFontId = "levibatone.font";
 
 bool gShow = true;
 bool gDebugShow = false;
-std::string gLastCommand;
+std::string gPendingCommand;
 std::string gModId;
 
 std::vector<unsigned char> readFileBytes(const std::string &path) {
@@ -67,15 +67,17 @@ bool settingBool(std::string_view value) {
     return value == "true" || value == "1" || value == "on" || value == "yes";
 }
 
-bool registerStopButton(const std::string &modId) {
+bool registerStartStopButton(const std::string &modId) {
     pl::modmenu::unregisterButton(kStopButtonId);
     const Settings &settings = Settings::get();
+    if (!settings.getBool("showStartStopButton", true)) return true;
+
     const float width = static_cast<float>(std::clamp(settings.getDouble("stopButtonWidth", 1.4), 0.6, 4.0));
     const float height = static_cast<float>(std::clamp(settings.getDouble("stopButtonHeight", 1.0), 0.6, 2.0));
-    return pl::modmenu::ButtonBuilder(kStopButtonId, "Stop Bot")
+    return pl::modmenu::ButtonBuilder(kStopButtonId, "Start / Stop Bot")
         .modId(modId)
         .moduleId(kModuleId)
-        .label("STOP")
+        .label("START / STOP")
         .androidKeyCode(0)
         .behavior(pl::modmenu::ButtonBehavior::Click)
         .stylePreset(pl::modmenu::ButtonStylePreset::Accent)
@@ -84,12 +86,33 @@ bool registerStopButton(const std::string &modId) {
             (void)buttonId;
             (void)value;
             if (event != pl::modmenu::ButtonEvent::Click) return;
-            gLastCommand.clear();
-            Bot::get().stop();
+
+            Bot &bot = Bot::get();
+            if (bot.mode() != Bot::Mode::Idle || bot.executorHasPath()) {
+                bot.stop();
+                bot.log("bot stopped");
+                return;
+            }
+
+            std::string command = gPendingCommand;
+            const auto first = command.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos) {
+                bot.log("enter a command, then press START");
+                return;
+            }
+            command.erase(0, first);
+            const auto last = command.find_last_not_of(" \t\r\n");
+            if (last != std::string::npos) command.erase(last + 1);
+            if (!command.empty() && command.front() == '!') command.erase(0, 1);
+            if (command.empty()) {
+                bot.log("enter a command, then press START");
+                return;
+            }
+
+            for (const auto &line : bot.executeCommand(command)) bot.log(line);
         })
         .registerButton();
 }
-
 void submitEditorElements();
 
 void onToggle(std::string_view moduleId, bool enabled) {
@@ -100,15 +123,11 @@ void onToggle(std::string_view moduleId, bool enabled) {
 void onConfigChanged(std::string_view moduleId, std::string_view key, std::string_view value) {
     (void)moduleId;
     if (key == kCommandKey) {
-        // Commands must be prefixed with "!" so restored config values never
-        // auto-trigger the bot on game start.
-        const std::string text(value);
-        if (text.size() < 2 || text[0] != '!' || text == gLastCommand) return;
-        gLastCommand = text;
-        for (const auto &line : Bot::get().executeCommand(text.substr(1))) Bot::get().log(line);
+        // Editing the text field only stages a command. The floating
+        // START / STOP button is the only entry point that runs it.
+        gPendingCommand = std::string(value);
         return;
     }
-
     if (key == kShowKey) {
         gShow = settingBool(value);
         return;
@@ -117,10 +136,11 @@ void onConfigChanged(std::string_view moduleId, std::string_view key, std::strin
     const auto feedback = Settings::get().set(key, value);
     for (const auto &line : feedback) Bot::get().log(line);
 
-    if (key == "stopButtonWidth" || key == "stopButtonHeight") {
+    if (key == "stopButtonWidth" || key == "stopButtonHeight" ||
+        key == "showStartStopButton") {
         // Preloader exposes button size controls; its floating-button position
         // is managed by the launcher's button placement UI.
-        registerStopButton(gModId);
+        registerStartStopButton(gModId);
     }
     if (key == "hudX" || key == "hudY" || key == "hudWidth" || key == "hudHeight" ||
         key == "debugX" || key == "debugY" || key == "debugWidth" || key == "debugHeight") {
@@ -179,20 +199,21 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
 
     auto status = pl::modmenu::ModuleBuilder(kModuleId, "LeviBatone");
     status.modId(modId)
-        .description("Baritone-style pathfinding bot. Use !goto, !mine, !build, !status, or !stop.")
+        .description("Type a command, then press the START / STOP HUD button. Editing the command never runs it.")
         .defaultEnabled(true)
         .onToggle(onToggle)
         .onConfigChanged(onConfigChanged)
         .config(kShowKey, "Show HUD", pl::modmenu::ConfigType::Toggle, "true")
-        .config(kCommandKey, "Command (prefix '!')", pl::modmenu::ConfigType::Text, "")
+        .config(kCommandKey, "Command (type first, then press START)", pl::modmenu::ConfigType::Text, "")
         .config("hudX", "HUD X position", pl::modmenu::ConfigType::SliderInt, "12", "0", "4096")
         .config("hudY", "HUD Y position", pl::modmenu::ConfigType::SliderInt, "12", "0", "4096")
         .config("hudScale", "HUD text scale", pl::modmenu::ConfigType::SliderFloat, "1.0", "0.6", "2.5")
         .config("hudWidth", "HUD width", pl::modmenu::ConfigType::SliderInt, "300", "120", "1200")
         .config("hudHeight", "HUD height", pl::modmenu::ConfigType::SliderInt, "80", "40", "500")
         .config("hudShowCommandOutput", "Show command output at top-right", pl::modmenu::ConfigType::Toggle, "true")
-        .config("stopButtonWidth", "STOP button width", pl::modmenu::ConfigType::SliderFloat, "1.4", "0.6", "4.0")
-        .config("stopButtonHeight", "STOP button height", pl::modmenu::ConfigType::SliderFloat, "1.0", "0.6", "2.0");
+        .config("showStartStopButton", "Show Start / Stop HUD button", pl::modmenu::ConfigType::Toggle, "true")
+        .config("stopButtonWidth", "Start / Stop button width", pl::modmenu::ConfigType::SliderFloat, "1.4", "0.6", "4.0")
+        .config("stopButtonHeight", "Start / Stop button height", pl::modmenu::ConfigType::SliderFloat, "1.0", "0.6", "2.0");
     if (!status.registerModule()) return false;
 
     auto debug = pl::modmenu::ModuleBuilder(kDebugModuleId, "LeviBatone Debug");
@@ -217,7 +238,7 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     }
 
     submitEditorElements();
-    return registerStopButton(modId);
+    return registerStartStopButton(modId);
 }
 
 void Hud::disable() {
