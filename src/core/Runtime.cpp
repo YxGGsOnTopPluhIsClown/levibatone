@@ -65,6 +65,10 @@ bool enable() {
         }
     }
 
+    // Hud::enable() initializes its own output state, so publish the scan
+    // message after menu registration rather than before it.
+    bot::Hud::setRuntimeDiagnostics("Runtime: scanning native signatures in libminecraftpe.so...");
+
     // The menu stays available even if this Minecraft build is not supported.
     // In that case the START button reports that runtime hooks are unavailable.
     if (!memory::resolveAll()) {
