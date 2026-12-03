@@ -52,42 +52,62 @@ bool load() {
 }
 
 bool enable() {
+    // Register the original-style LeviLauncher modules first. Menu registration
+    // does not require native Bedrock signatures and must not be hidden behind
+    // the bot's runtime compatibility gate.
+    bot::Hud::setRuntimeReady(false);
+    if (self) {
+        const std::string fontPath = (self->getResourceDir() / "minecraft.ttf").string();
+        if (!bot::Hud::enable(self->getId(), fontPath)) {
+            self->getLogger().warn("some LeviBatone Mod Menu entries could not be registered");
+        }
+    }
+
+    // The menu stays available even if this Minecraft build is not supported.
+    // In that case the START button reports that runtime hooks are unavailable.
     if (!memory::resolveAll()) {
-        if (self) self->getLogger().error("no supported Bedrock signatures resolved; bot disabled safely");
-        return false;
+        if (self) self->getLogger().error(
+            "no supported Bedrock signatures resolved; LeviBatone menu remains available, bot features disabled");
+        memory::clear();
+        return true;
     }
 
     const std::string missing = missingSignatures();
     if (!missing.empty()) {
-        if (self) self->getLogger().error(
-            "required native signatures are missing (ids: {}). This client build is not verified; "
-            "LeviBatone was not enabled to avoid a crash.", missing);
+        if (self) self->getLogger().warn(
+            "required native signatures are missing (ids: {}); LeviBatone menu remains available, "
+            "bot features disabled for this unverified client build", missing);
         memory::clear();
-        return false;
+        return true;
     }
 
-    // Wire SDK function pointers.
-    sdk::blockSourceGetBlock = sdk::function<sdk::BlockSourceGetBlockFn>(memory::SignatureId::BlockSourceGetBlock);
+    // Wire SDK function pointers only after every required signature passed.
+    sdk::blockSourceGetBlock =
+        sdk::function<sdk::BlockSourceGetBlockFn>(memory::SignatureId::BlockSourceGetBlock);
     actions.applyTurnDelta =
         sdk::function<GameActions::TurnDeltaFn>(memory::SignatureId::LocalPlayerApplyTurnDelta);
 
     if (!installHooks()) {
-        if (self) self->getLogger().error("required player/client hooks could not be installed; bot disabled safely");
-        return false;
+        if (self) self->getLogger().error(
+            "required player/client hooks could not be installed; LeviBatone menu remains available, bot disabled");
+        uninstallHooks();
+        sdk::blockSourceGetBlock = nullptr;
+        actions.applyTurnDelta = nullptr;
+        actions.startDestroy.store(nullptr, std::memory_order_release);
+        actions.stopDestroy.store(nullptr, std::memory_order_release);
+        actions.startBuild.store(nullptr, std::memory_order_release);
+        actions.gameMode.store(nullptr, std::memory_order_release);
+        memory::clear();
+        return true;
     }
 
-    if (self) {
-        const std::string fontPath = (self->getResourceDir() / "minecraft.ttf").string();
-        if (!bot::Hud::enable(self->getId(), fontPath)) {
-            self->getLogger().warn("mod menu registration failed; HUD unavailable");
-        }
-    }
-
-    if (self) self->getLogger().info("LeviBatone enabled");
+    bot::Hud::setRuntimeReady(true);
+    if (self) self->getLogger().info("LeviBatone enabled with bot runtime ready");
     return true;
 }
 
 bool disable() {
+    bot::Hud::setRuntimeReady(false);
     bot::Settings::get().persist();
     bot::Bot::get().stop();
     bot::Bot::get().shutdownWorkers();
