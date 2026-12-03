@@ -57,6 +57,7 @@ bool enable() {
     // does not require native Bedrock signatures and must not be hidden behind
     // the bot's runtime compatibility gate.
     bot::Hud::setRuntimeReady(false);
+    bot::Hud::setRuntimeDiagnostics("Runtime: scanning native signatures in libminecraftpe.so...");
     if (self) {
         const std::string fontPath = (self->getResourceDir() / "minecraft.ttf").string();
         if (!bot::Hud::enable(self->getId(), fontPath)) {
@@ -67,6 +68,8 @@ bool enable() {
     // The menu stays available even if this Minecraft build is not supported.
     // In that case the START button reports that runtime hooks are unavailable.
     if (!memory::resolveAll()) {
+        bot::Hud::setRuntimeDiagnostics(
+            "RUNTIME BLOCKED: no native signatures matched in libminecraftpe.so. Bot movement, pathfinding, mining, parkour, and building cannot start on this client until signatures are verified.");
         if (self) self->getLogger().error(
             "no supported Bedrock signatures resolved; LeviBatone menu remains available, bot features disabled");
         memory::clear();
@@ -75,6 +78,9 @@ bool enable() {
 
     const std::string missing = missingSignatures();
     if (!missing.empty()) {
+        bot::Hud::setRuntimeDiagnostics(
+            "RUNTIME BLOCKED: required signatures missing: " + missing +
+            ". Bot movement and all gameplay modules are disabled until these functions are verified for this Minecraft build.");
         if (self) self->getLogger().warn(
             "required native signatures are missing ({}); LeviBatone menu remains available, "
             "bot features disabled for this unverified client build", missing);
@@ -89,6 +95,8 @@ bool enable() {
         sdk::function<GameActions::TurnDeltaFn>(memory::SignatureId::LocalPlayerApplyTurnDelta);
 
     if (!installHooks()) {
+        bot::Hud::setRuntimeDiagnostics(
+            "RUNTIME BLOCKED: native signatures were found, but the player/client tick hooks could not be installed. Bot gameplay modules cannot run.");
         if (self) self->getLogger().error(
             "required player/client hooks could not be installed; LeviBatone menu remains available, bot disabled");
         uninstallHooks();
@@ -103,6 +111,26 @@ bool enable() {
     }
 
     bot::Hud::setRuntimeReady(true);
+    const bool breakSignature =
+        memory::resolve(memory::SignatureId::GameModeStartDestroyBlock) != 0 ||
+        memory::resolve(memory::SignatureId::SurvivalModeStartDestroyBlock) != 0;
+    const bool stopBreakSignature =
+        memory::resolve(memory::SignatureId::GameModeStopDestroyBlock) != 0;
+    const bool placeSignature =
+        memory::resolve(memory::SignatureId::GameModeStartBuildBlock) != 0 ||
+        memory::resolve(memory::SignatureId::SurvivalModeStartBuildBlock) != 0;
+    std::string runtimeMessage =
+        "RUNTIME READY: player tick, world block lookup, and camera-turn hooks installed.";
+    runtimeMessage += breakSignature
+        ? " Break hook signature found; manually break one block to capture GameMode."
+        : " WARNING: break hook signature missing; mine/build break actions are unavailable.";
+    runtimeMessage += stopBreakSignature
+        ? " Stop-break hook found."
+        : " WARNING: stop-break signature missing.";
+    runtimeMessage += placeSignature
+        ? " Place hook signature found; manually place one block to capture GameMode."
+        : " WARNING: place hook signature missing; schematic placement is unavailable.";
+    bot::Hud::setRuntimeDiagnostics(runtimeMessage);
     if (self) self->getLogger().info("LeviBatone enabled with bot runtime ready");
     return true;
 }
