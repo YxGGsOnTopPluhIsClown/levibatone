@@ -14,9 +14,6 @@ public:
     static void disable();
     // Called once per tick from the player tick hook; refreshes both overlays.
     static void tick(sdk::Player *player);
-
-private:
-    static void renderDebug(sdk::Player *player);
 };
 
 }
