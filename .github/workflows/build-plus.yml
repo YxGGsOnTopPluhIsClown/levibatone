@@ -1,0 +1,55 @@
+name: LeviBatone Plus ARM64 Build
+
+on:
+  push:
+    branches: ["plus", "main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test upgrade patcher
+        run: python3 tools/test_patcher.py
+
+      - name: Apply LeviBatone Plus integration
+        run: python3 tools/apply_upgrade.py .
+
+      - name: Set up xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+
+      - name: Set up Android NDK
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r28c
+
+      - name: Build LeviLauncher ARM64 mod
+        run: |
+          xmake f -y -p android -a arm64-v8a -m release --ndk="${{ steps.ndk.outputs.ndk-path }}"
+          xmake -y
+
+      - name: Stage packages
+        run: |
+          mkdir -p artifacts
+          cp build/android/arm64-v8a/release/LeviBatone.levipack artifacts/
+          cp build/android/arm64-v8a/release/liblevibatone.so artifacts/
+
+      - name: Upload ARM64 package
+        uses: actions/upload-artifact@v4
+        with:
+          name: LeviBatone-Plus-ARM64
+          path: artifacts/*
+          if-no-files-found: error

@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "id": "levibatone",
-  "version": "1.6.0",
+  "version": "1.7.0-plus",
   "minecraft_versions": ["1.26.6*"],
   "info": {
     "name": "LeviBatone",
     "author": "levibatone contributors",
-    "description": "Baritone-style pathfinding bot for Minecraft Bedrock: goto, getto, mine, farm, follow, build (.mcstructure + .litematic), explore, A* pathing with walk/diagonal/ascend/descend/pillar/bridge/ladder/swim/parkour movements, block breaking and placing.",
+    "description": "Baritone-style pathfinding bot for Minecraft Bedrock: goto, getto, mine, farm, follow, build (.mcstructure + .litematic), explore, A* pathing with configurable parkour profiles, filtered mining, schematic rotation/mirroring/layer slicing, build progress HUD, block breaking and placing.",
     "homepage_url": "https://github.com/cabaletta/baritone",
     "icon": "assets/levibatone.png",
     "tags": ["Utility", "Pathfinding", "Bot"]

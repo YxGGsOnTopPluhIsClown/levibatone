@@ -116,8 +116,10 @@ bool dangerousAt(const World &world, const BlockPos &pos) {
     return classAt(world, pos) == World::Class::Dangerous;
 }
 
+// // LEVIBATONE_PLUS_UPGRADE_V1:pathfinder-diagonal-toggle
 MovementCandidate walkEdge(const World &world, const BlockPos &from, int dx, int dz, bool diagonal) {
     MovementCandidate candidate;
+    if (diagonal && !settings().getBool("allowDiagonal", true)) return candidate;
     const BlockPos dest{from.x + dx, from.y, from.z + dz};
     const BlockPos below{dest.x, dest.y - 1, dest.z};
     std::vector<BlockPos> toBreak;
@@ -156,9 +158,11 @@ MovementCandidate walkEdge(const World &world, const BlockPos &from, int dx, int
     }
 
     // Never step into a column that borders lava at foot level.
-    if (dangerousAt(world, {dest.x + 1, dest.y, dest.z}) || dangerousAt(world, {dest.x - 1, dest.y, dest.z}) ||
-        dangerousAt(world, {dest.x, dest.y, dest.z + 1}) || dangerousAt(world, {dest.x, dest.y, dest.z - 1})) {
-        cost += 50.0;
+// // LEVIBATONE_PLUS_UPGRADE_V1:pathfinder-configurable-hazard-cost
+    if (settings().getBool("avoidHazards", true) &&
+        (dangerousAt(world, {dest.x + 1, dest.y, dest.z}) || dangerousAt(world, {dest.x - 1, dest.y, dest.z}) ||
+         dangerousAt(world, {dest.x, dest.y, dest.z + 1}) || dangerousAt(world, {dest.x, dest.y, dest.z - 1}))) {
+        cost += std::clamp(settings().getDouble("hazardPenalty", 80.0), 0.0, 10000.0);
     }
 
     candidate.edge.dest = dest;
@@ -168,8 +172,10 @@ MovementCandidate walkEdge(const World &world, const BlockPos &from, int dx, int
     return candidate;
 }
 
+// // LEVIBATONE_PLUS_UPGRADE_V1:pathfinder-diagonal-ascend-toggle
 MovementCandidate ascendEdge(const World &world, const BlockPos &from, int dx, int dz, bool diagonal) {
     MovementCandidate candidate;
+    if (diagonal && !settings().getBool("allowDiagonal", true)) return candidate;
     const BlockPos dest{from.x + dx, from.y + 1, from.z + dz};
     const BlockPos stepOn{dest.x, dest.y - 1, dest.z};
     std::vector<BlockPos> toBreak;
@@ -201,9 +207,11 @@ MovementCandidate ascendEdge(const World &world, const BlockPos &from, int dx, i
     return candidate;
 }
 
+// // LEVIBATONE_PLUS_UPGRADE_V1:pathfinder-diagonal-descend-toggle
 MovementCandidate descendEdge(const World &world, const BlockPos &from, int dx, int dz, int maxFall,
                               bool diagonal) {
     MovementCandidate candidate;
+    if (diagonal && !settings().getBool("allowDiagonal", true)) return candidate;
     if (diagonal) {
         if (!settings().getBool("allowDiagonalDescend", false)) return candidate;
         std::vector<BlockPos> toBreak;
@@ -372,8 +380,13 @@ MovementCandidate parkourEdge(const World &world, const BlockPos &from, int dx, 
     MovementCandidate candidate;
     if (!settings().getBool("allowParkour", false)) return candidate;
 
-    const int maxLen = sprint ? 4 : 3;
-    for (int len = 2; len <= maxLen; ++len) {
+// // LEVIBATONE_PLUS_UPGRADE_V1:pathfinder-configurable-parkour-distance
+    const bool requiresSprint = settings().getBool("parkourRequiresSprint", true);
+    if (requiresSprint && !sprint) return candidate;
+    const int minLen = std::clamp(settings().getInt("parkourMinLength", 2), 2, 4);
+    const int configuredMax = std::clamp(settings().getInt("parkourMaxLength", 4), 2, 4);
+    const int maxLen = sprint ? configuredMax : std::min(configuredMax, 2);
+    for (int len = minLen; len <= maxLen; ++len) {
         const BlockPos dest{from.x + dx * len, from.y, from.z + dz * len};
         const BlockPos landing{dest.x, dest.y - 1, dest.z};
         std::vector<BlockPos> toBreak;

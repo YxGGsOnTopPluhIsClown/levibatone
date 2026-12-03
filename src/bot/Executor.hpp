@@ -30,7 +30,9 @@ public:
     void setPath(std::shared_ptr<const Path> path);
     void reset(sdk::Player *player = nullptr);
     bool hasPath() const { return mPath != nullptr; }
+// // LEVIBATONE_PLUS_UPGRADE_V1:executor-path-preview-declaration
     Snapshot snapshot() const;
+    std::vector<BlockPos> previewNodes(std::size_t maxPoints = 24) const;
 
 private:
     enum class Act { Move, Break, Place };

@@ -5,7 +5,9 @@
 #include <cmath>
 #include <sstream>
 #include <filesystem>
+// // LEVIBATONE_PLUS_UPGRADE_V1:bot-utility-include
 #include <fstream>
+#include <utility>
 
 #include "../core/GameActions.hpp"
 #include "Settings.hpp"
@@ -62,9 +64,45 @@ BlockPos feetBlock(const sdk::Vec3 &pos) {
             static_cast<int>(std::floor(pos.z))};
 }
 
+// // LEVIBATONE_PLUS_UPGRADE_V1:bot-filter-helpers
 double distSq(const BlockPos &a, const BlockPos &b) {
     const double dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
     return dx * dx + dy * dy + dz * dz;
+}
+
+std::vector<std::string> splitFilterList(const std::string &value) {
+    std::vector<std::string> out;
+    std::string token;
+    auto flush = [&] {
+        const auto first = token.find_first_not_of(" \t");
+        const auto last = token.find_last_not_of(" \t");
+        if (first != std::string::npos) {
+            std::string item = token.substr(first, last - first + 1);
+            std::transform(item.begin(), item.end(), item.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (item.rfind("minecraft:", 0) == 0) item.erase(0, 10);
+            if (!item.empty()) out.push_back(std::move(item));
+        }
+        token.clear();
+    };
+    for (char c : value) { if (c == ',' || c == ';') flush(); else token.push_back(c); }
+    flush();
+    return out;
+}
+
+bool matchesFilterList(const std::string &fullName, const std::vector<std::string> &terms) {
+    return std::any_of(terms.begin(), terms.end(), [&](const std::string &term) {
+        return World::nameMatches(fullName, term);
+    });
+}
+
+int blockPriority(const World &world, const BlockPos &pos, const std::vector<std::string> &priority) {
+    const void *block = world.getBlock(pos);
+    const std::string *name = block ? static_cast<const sdk::Block *>(block)->fullName() : nullptr;
+    if (!name) return static_cast<int>(priority.size());
+    for (std::size_t i = 0; i < priority.size(); ++i) {
+        if (World::nameMatches(*name, priority[i])) return static_cast<int>(i);
+    }
+    return static_cast<int>(priority.size());
 }
 
 } // namespace
@@ -352,13 +390,70 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
         return Settings::get().list();
     }
 
+// // LEVIBATONE_PLUS_UPGRADE_V1:bot-profile-filter-buildinfo-commands
+    if (command == "profile") {
+        if (args.size() != 2) return {"usage: profile <safe|balanced|fast|parkour>"};
+        const std::string profile = toLower(args[1]);
+        std::vector<std::pair<std::string, std::string>> updates;
+        if (profile == "safe") updates = {{"allowParkour","false"},{"parkourMinLength","2"},{"parkourMaxLength","2"},{"parkourRequiresSprint","true"},{"maxFallHeightNoWater","2"},{"avoidHazards","true"},{"hazardPenalty","240"},{"routeProfile","safe"}};
+        else if (profile == "balanced") updates = {{"allowParkour","false"},{"parkourMinLength","2"},{"parkourMaxLength","4"},{"parkourRequiresSprint","true"},{"maxFallHeightNoWater","3"},{"avoidHazards","true"},{"hazardPenalty","80"},{"routeProfile","balanced"}};
+        else if (profile == "fast") updates = {{"allowParkour","true"},{"parkourMinLength","2"},{"parkourMaxLength","3"},{"parkourRequiresSprint","true"},{"maxFallHeightNoWater","4"},{"avoidHazards","true"},{"hazardPenalty","60"},{"routeProfile","fast"}};
+        else if (profile == "parkour") updates = {{"allowParkour","true"},{"parkourMinLength","2"},{"parkourMaxLength","4"},{"parkourRequiresSprint","true"},{"maxFallHeightNoWater","2"},{"avoidHazards","true"},{"hazardPenalty","180"},{"routeProfile","parkour"}};
+        else return {"unknown profile (use safe, balanced, fast, parkour)"};
+        std::vector<std::string> result;
+        for (const auto &[key, value] : updates) {
+            auto lines = Settings::get().set(key, value);
+            result.insert(result.end(), lines.begin(), lines.end());
+        }
+        log("route profile: " + profile);
+        result.push_back("profile applied: " + profile);
+        return result;
+    }
+
+    if (command == "minefilter") {
+        if (args.size() < 2) return {"usage: minefilter <include|exclude|priority|show|clear> [comma-separated-blocks]"};
+        const std::string action = toLower(args[1]);
+        const auto joinTail = [&]() {
+            std::string value;
+            for (std::size_t i = 2; i < args.size(); ++i) { if (!value.empty()) value += ' '; value += args[i]; }
+            return value;
+        };
+        if (action == "show") return {"include=" + Settings::get().getString("mineInclude"),
+                                        "exclude=" + Settings::get().getString("mineExclude"),
+                                        "priority=" + Settings::get().getString("minePriority")};
+        if (action == "clear") {
+            Settings::get().set("mineInclude", "");
+            Settings::get().set("mineExclude", "");
+            return {"mining filters reset"};
+        }
+        if (action != "include" && action != "exclude" && action != "priority") return {"unknown minefilter action"};
+        if (args.size() < 3) return {"usage: minefilter " + action + " <comma-separated-blocks>"};
+        const std::string key = action == "include" ? "mineInclude" : action == "exclude" ? "mineExclude" : "minePriority";
+        return Settings::get().set(key, joinTail());
+    }
+
+    if (command == "buildinfo") {
+        if (mMode != Mode::Build) return {"no build task is active"};
+        feedback = {"file: " + mBuildFile,
+                    "progress: " + std::to_string(mBuildCursor) + "/" + std::to_string(mBuildCells.size()),
+                    "placed: " + std::to_string(mBuildPlaced) + " broken: " + std::to_string(mBuildBroken) + " skipped: " + std::to_string(mBuildSkipped),
+                    "rotation: " + std::to_string(Settings::get().getInt("buildRotation", 0)) + " (block states are not rotated)"};
+        for (const auto &[block, count] : mBuildMaterials) feedback.push_back(block + " x" + std::to_string(count));
+        return feedback;
+    }
+
     if (command == "help") {
         return {
             "goto <x> [y] <z> - path to position",
             "mine <block> [count] - find and mine blocks",
             "stop - cancel the bot",
             "set <key> <value> - change a setting",
+// // LEVIBATONE_PLUS_UPGRADE_V1:bot-help-upgrade-commands
             "settings - list settings",
+            "profile safe|balanced|fast|parkour - apply a route preset",
+            "minefilter include|exclude|priority|show|clear [blocks]",
+            "buildinfo - show schematic progress and counts",
+            "set buildRotation 0|90|180|270 - rotate schematic positions",
         };
     }
 
@@ -437,12 +532,19 @@ void Bot::requestScan(const BlockPos &feet) {
     const std::string target = mMineTarget;
     const bool cropMode = mMode == Mode::Farm;
     std::vector<BlockPos> blacklist = mBlacklist;
+// // LEVIBATONE_PLUS_UPGRADE_V1:bot-mining-scan-settings
     const int radius = std::clamp(Settings::get().getInt("mineScanRadius", 24), 4, 64);
-    const int blockBudget = 16000; // hard cap on getBlock calls per scan
+    const int blockBudget = std::clamp(Settings::get().getInt("mineScanBudget", 16000), 1024, 100000);
+    const std::size_t targetLimit = static_cast<std::size_t>(std::clamp(Settings::get().getInt("mineTargetLimit", 64), 1, 512));
+    const int minY = std::clamp(Settings::get().getInt("mineMinY", -64), -64, 320);
+    const int maxY = std::clamp(Settings::get().getInt("mineMaxY", 320), minY, 320);
+    const auto include = splitFilterList(Settings::get().getString("mineInclude"));
+    const auto exclude = splitFilterList(Settings::get().getString("mineExclude"));
+    const auto priority = splitFilterList(Settings::get().getString("minePriority"));
     const std::uint32_t generation = mGeneration;
 
     mScanComputing = true;
-    std::thread([this, feet, target, blacklist, radius, blockBudget, generation, cropMode]() {
+    std::thread([this, feet, target, blacklist, radius, blockBudget, targetLimit, minY, maxY, include, exclude, priority, generation, cropMode]() {
         ScanResult result;
         const World &world = World::get();
         int checked = 0;
@@ -462,16 +564,27 @@ void Bot::requestScan(const BlockPos &feet) {
                                                      : klass == World::Class::Solid;
                         if (!harvestable) continue;
                         const std::string *name = static_cast<const sdk::Block *>(block)->fullName();
+// // LEVIBATONE_PLUS_UPGRADE_V1:bot-mining-filters
                         if (!name) continue;
                         if (cropMode ? !World::isCropName(*name) : !World::nameMatches(*name, target)) continue;
+                        if (!cropMode && (pos.y < minY || pos.y > maxY)) continue;
+                        if (!cropMode && !include.empty() && !matchesFilterList(*name, include)) continue;
+                        if (!cropMode && matchesFilterList(*name, exclude)) continue;
                         if (std::find(blacklist.begin(), blacklist.end(), pos) != blacklist.end()) continue;
                         result.matches.push_back(pos);
                     }
                 }
             }
         }
-        std::sort(result.matches.begin(), result.matches.end(),
-                  [&feet](const BlockPos &a, const BlockPos &b) { return distSq(a, feet) < distSq(b, feet); });
+// // LEVIBATONE_PLUS_UPGRADE_V1:bot-mining-priority-order
+        std::stable_sort(result.matches.begin(), result.matches.end(),
+                  [&feet, &world, &priority](const BlockPos &a, const BlockPos &b) {
+                      const int pa = blockPriority(world, a, priority);
+                      const int pb = blockPriority(world, b, priority);
+                      if (pa != pb) return pa < pb;
+                      return distSq(a, feet) < distSq(b, feet);
+                  });
+        if (result.matches.size() > targetLimit) result.matches.resize(targetLimit);
         result.valid = true;
         result.exhausted = checked < blockBudget;
         if (generation != mGeneration.load()) {
@@ -647,11 +760,13 @@ bool Bot::loadBuild(const std::string &file, const BlockPos &origin) {
             return false;
         }
         mBuildCells.reserve(cells.size());
+// // LEVIBATONE_PLUS_UPGRADE_V1:bot-build-transform-litematic-call
         for (auto &cell : cells) {
             mBuildCells.push_back({BlockPos{origin.x + cell.pos.x, origin.y + cell.pos.y,
                                             origin.z + cell.pos.z},
                                    cell.name});
         }
+        applyBuildOptions(origin);
         return !mBuildCells.empty();
     }
 
@@ -716,7 +831,58 @@ bool Bot::loadBuild(const std::string &file, const BlockPos &origin) {
                   if (a.pos.x != b.pos.x) return a.pos.x < b.pos.x;
                   return a.pos.z < b.pos.z;
               });
+// // LEVIBATONE_PLUS_UPGRADE_V1:bot-build-transform-implementation
+    applyBuildOptions(origin);
     return !mBuildCells.empty();
+}
+
+void Bot::applyBuildOptions(const BlockPos &origin) {
+    const Settings &settings = Settings::get();
+    const int layerStart = std::clamp(settings.getInt("buildLayerStart", 0), 0, 32767);
+    const int layerEnd = std::clamp(settings.getInt("buildLayerEnd", 32767), layerStart, 32767);
+    const int rotation = settings.getInt("buildRotation", 0);
+    const std::size_t maxCells = static_cast<std::size_t>(std::clamp(settings.getInt("buildMaxCells", 100000), 1, 200000));
+    const bool mirrorX = settings.getBool("buildMirrorX", false);
+    const bool mirrorZ = settings.getBool("buildMirrorZ", false);
+    const bool skipAir = settings.getBool("buildSkipAir", true);
+    int minX = 0, maxX = 0, minZ = 0, maxZ = 0;
+    if (!mBuildCells.empty()) {
+        minX = maxX = mBuildCells.front().pos.x - origin.x;
+        minZ = maxZ = mBuildCells.front().pos.z - origin.z;
+        for (const auto &cell : mBuildCells) {
+            const int x = cell.pos.x - origin.x, z = cell.pos.z - origin.z;
+            minX = std::min(minX, x); maxX = std::max(maxX, x);
+            minZ = std::min(minZ, z); maxZ = std::max(maxZ, z);
+        }
+    }
+    mBuildCells.erase(std::remove_if(mBuildCells.begin(), mBuildCells.end(), [&](const BuildCell &cell) {
+        const int y = cell.pos.y - origin.y;
+        return y < layerStart || y > layerEnd || (skipAir && World::nameMatches(cell.name, "air"));
+    }), mBuildCells.end());
+    for (auto &cell : mBuildCells) {
+        int u = cell.pos.x - origin.x - minX, v = cell.pos.z - origin.z - minZ;
+        const int y = cell.pos.y - origin.y;
+        const int width = maxX - minX, depth = maxZ - minZ;
+        if (mirrorX) u = width - u;
+        if (mirrorZ) v = depth - v;
+        int rx = u, rz = v;
+        switch (rotation) {
+        case 90: rx = depth - v; rz = u; break;
+        case 180: rx = width - u; rz = depth - v; break;
+        case 270: rx = v; rz = width - u; break;
+        default: break;
+        }
+        cell.pos = {origin.x + rx, origin.y + y, origin.z + rz};
+    }
+    const bool bottomUp = settings.getBool("buildBottomUp", true);
+    std::stable_sort(mBuildCells.begin(), mBuildCells.end(), [bottomUp](const BuildCell &a, const BuildCell &b) {
+        if (a.pos.y != b.pos.y) return bottomUp ? a.pos.y < b.pos.y : a.pos.y > b.pos.y;
+        if (a.pos.x != b.pos.x) return a.pos.x < b.pos.x;
+        return a.pos.z < b.pos.z;
+    });
+    if (mBuildCells.size() > maxCells) { mBuildCells.resize(maxCells); log("build cell limit reached; remaining cells omitted"); }
+    mBuildMaterials.clear();
+    for (const auto &cell : mBuildCells) ++mBuildMaterials[cell.name];
 }
 
 void Bot::beginDirectPlace(const PlaceTask &task) {

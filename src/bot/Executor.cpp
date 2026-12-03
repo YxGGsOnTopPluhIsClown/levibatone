@@ -45,6 +45,7 @@ BlockPos feetBlock(const sdk::Vec3 &pos) {
 
 } // namespace
 
+// // LEVIBATONE_PLUS_UPGRADE_V1:executor-path-preview-implementation
 Executor::Snapshot Executor::snapshot() const {
     Snapshot snap;
     if (mPath) {
@@ -55,6 +56,24 @@ Executor::Snapshot Executor::snapshot() const {
     snap.placing = mPlacingNow;
     snap.stuckTicks = mStuckTicks;
     return snap;
+}
+
+std::vector<BlockPos> Executor::previewNodes(std::size_t maxPoints) const {
+    std::vector<BlockPos> points;
+    if (!mPath || maxPoints < 2 || mEdgeIndex >= mPath->edges.size()) return points;
+    const auto &edges = mPath->edges;
+    points.push_back(mEdgeIndex == 0 ? mPath->start : edges[mEdgeIndex - 1].dest);
+    const std::size_t remaining = edges.size() - mEdgeIndex;
+    const std::size_t stride = std::max<std::size_t>(1, (remaining + maxPoints - 2) / (maxPoints - 1));
+    for (std::size_t i = mEdgeIndex; i < edges.size() && points.size() < maxPoints; i += stride) {
+        points.push_back(edges[i].dest);
+    }
+    const BlockPos &goal = edges.back().dest;
+    if (points.back().x != goal.x || points.back().y != goal.y || points.back().z != goal.z) {
+        if (points.size() == maxPoints) points.back() = goal;
+        else points.push_back(goal);
+    }
+    return points;
 }
 
 void Executor::setPath(std::shared_ptr<const Path> path) {

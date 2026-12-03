@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <filesystem>
+// // LEVIBATONE_PLUS_UPGRADE_V1:bot-build-material-map-include
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -48,7 +50,15 @@ public:
     Executor::Snapshot executorSnapshot() const { return mExecutor.snapshot(); }
     bool executorHasPath() const { return mExecutor.hasPath(); }
     int minedCount() const { return mMinedCount; }
+// // LEVIBATONE_PLUS_UPGRADE_V1:bot-build-stat-getters
     int mineRemaining() const { return mMineRemaining; }
+    int buildPlaced() const { return mBuildPlaced; }
+    int buildBroken() const { return mBuildBroken; }
+    int buildSkipped() const { return mBuildSkipped; }
+    std::size_t buildCursor() const { return mBuildCursor; }
+    std::size_t buildCellCount() const { return mBuildCells.size(); }
+    const std::map<std::string, int> &buildMaterials() const { return mBuildMaterials; }
+    std::vector<BlockPos> pathPreview(std::size_t maxPoints = 24) const { return mExecutor.previewNodes(maxPoints); }
     std::vector<Message> messages();
     std::string miningTarget() const;
     void setBuildDir(const std::filesystem::path &dir) { mBuildDir = dir; }
@@ -71,7 +81,9 @@ private:
         BlockPos pos;
         std::string name; // full name incl. namespace, or "minecraft:air"
     };
+// // LEVIBATONE_PLUS_UPGRADE_V1:bot-build-transform-declaration
     bool loadBuild(const std::string &file, const BlockPos &origin);
+    void applyBuildOptions(const BlockPos &origin);
     void tickBuild(sdk::Player *player);
     bool tickDirectPlace(sdk::Player *player);
     void beginDirectPlace(const PlaceTask &task);
@@ -97,7 +109,9 @@ private:
     std::filesystem::path mBuildDir;
     std::vector<BuildCell> mBuildCells;
     std::size_t mBuildCursor = 0;
+// // LEVIBATONE_PLUS_UPGRADE_V1:bot-build-material-map-member
     std::string mBuildFile;
+    std::map<std::string, int> mBuildMaterials;
     int mBuildPlaced = 0;
     int mBuildBroken = 0;
     int mBuildSkipped = 0;
