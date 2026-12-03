@@ -75,13 +75,14 @@ bool settingBool(std::string_view value) {
 bool registerStartStopButton(const std::string &modId) {
     pl::modmenu::unregisterButton(kStopButtonId);
     const Settings &settings = Settings::get();
-    if (!settings.getBool("showStartStopButton", true)) return true;
+    if (!settings.getBool("moduleHudEnabled", false) ||
+        !settings.getBool("showStartStopButton", true)) return true;
 
     const float width = static_cast<float>(std::clamp(settings.getDouble("stopButtonWidth", 1.4), 0.6, 4.0));
     const float height = static_cast<float>(std::clamp(settings.getDouble("stopButtonHeight", 1.0), 0.6, 2.0));
     return pl::modmenu::ButtonBuilder(kStopButtonId, "Start / Stop Bot")
         .modId(modId)
-        .moduleId(kModuleId)
+        .moduleId(kHudModuleId)
         .label("START / STOP")
         .androidKeyCode(0)
         .behavior(pl::modmenu::ButtonBehavior::Click)
@@ -123,6 +124,36 @@ void submitEditorElements();
 void onToggle(std::string_view moduleId, bool enabled) {
     (void)moduleId;
     gShow = enabled;
+}
+
+void onModuleToggle(std::string_view moduleId, bool enabled) {
+    const char *settingKey = nullptr;
+    if (moduleId == kVisualModuleId) settingKey = "moduleVisualEnabled";
+    else if (moduleId == kHudModuleId) settingKey = "moduleHudEnabled";
+    else if (moduleId == kPathfindModuleId) settingKey = "modulePathfindEnabled";
+    else if (moduleId == kParkourModuleId) settingKey = "moduleParkourEnabled";
+    else if (moduleId == kSchematicModuleId) settingKey = "moduleSchematicEnabled";
+
+    if (settingKey) {
+        const auto feedback = Settings::get().set(settingKey, enabled ? "true" : "false");
+        for (const auto &line : feedback) Bot::get().log(line);
+    }
+
+    if (moduleId == kHudModuleId) {
+        // The floating button belongs to the HUD module, so its visibility
+        // follows this module's ON/OFF state.
+        registerStartStopButton(gModId);
+    } else if (!enabled && moduleId == kPathfindModuleId) {
+        if (Bot::get().mode() != Bot::Mode::Idle && Bot::get().mode() != Bot::Mode::Build) {
+            Bot::get().stop();
+            Bot::get().log("Pathfind disabled; active path task stopped");
+        }
+    } else if (!enabled && moduleId == kSchematicModuleId) {
+        if (Bot::get().mode() == Bot::Mode::Build) {
+            Bot::get().stop();
+            Bot::get().log("Schematics disabled; active build stopped");
+        }
+    }
 }
 
 void addSchemaNode(pl::modmenu::ConfigSchemaBuilder &schema,
@@ -214,6 +245,7 @@ void addInfo(pl::modmenu::ConfigSchemaBuilder &schema,
 
 std::uint32_t settingColor(const Settings &settings, const std::string &key,
                            std::uint32_t fallback) {
+    if (!settings.getBool("moduleVisualEnabled", false)) return fallback;
     std::string value = settings.getString(key);
     if (!value.empty() && value.front() == '#') value.erase(value.begin());
     if (value.size() != 6 && value.size() != 8) return fallback;
@@ -270,7 +302,8 @@ bool registerLegacySettingsModule(
     auto module = pl::modmenu::ModuleBuilder(moduleId, displayName);
     module.modId(gModId)
         .description(description)
-        .defaultEnabled(true)
+        .defaultEnabled(false)
+        .onToggle(onModuleToggle)
         .onConfigChanged(onConfigChanged);
 
     for (const auto &entry : entries) {
@@ -429,7 +462,8 @@ void appendDebugDrawCommands(sdk::Player *player, std::vector<pl::modmenu::DrawC
     if (!player) return;
 
     const Settings &settings = Settings::get();
-    if (!settings.getBool("debugEnabled", false)) return;
+    if (!settings.getBool("moduleVisualEnabled", false) ||
+        !settings.getBool("debugEnabled", false)) return;
     const auto surface = pl::modmenu::getHudSurfaceSize();
     const float scale = static_cast<float>(std::clamp(settings.getDouble("debugScale", 1.0), 0.6, 2.5));
     const float x = clampHudX(static_cast<float>(settings.getInt("debugX", 12)), surface);
@@ -610,15 +644,20 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     addSliderInt(schema, settings, "schematic", "schematicMaxBlocks", "Maximum schematic cells", 100000, 1000, 200000, 1000);
     addSliderInt(schema, settings, "schematic", "schematicPlaceCooldownTicks", "Placement cooldown (ticks)", 4, 1, 20);
 
-    if (!pl::modmenu::setConfigSchemaJson(kModuleId, schema.toJson())) {
-        // Never remove the Bot module just because the newer schema is not
-        // accepted. The original V1 ModuleBuilder controls above remain usable.
-        Bot::get().log("V2 schema unavailable; loading original-style settings modules");
-        if (!registerLegacySettingsModules()) {
-            Bot::get().log("warning: one or more compatibility modules failed to register");
-        }
+    const bool schemaRegistered = pl::modmenu::setConfigSchemaJson(kModuleId, schema.toJson());
+    if (!schemaRegistered) {
+        // Keep the original Bot V1 controls even when V2 categories are rejected.
+        Bot::get().log("V2 schema unavailable; original Bot controls remain active");
     } else {
         Bot::get().log("Bot categories registered");
+    }
+
+    // These are real entries in LeviLauncher's Modules list. V2 categories are
+    // only settings pages and do not create independent toggleable modules.
+    // Register them unconditionally so all five are visible in every launcher
+    // version that supports the original ModuleBuilder API.
+    if (!registerLegacySettingsModules()) {
+        Bot::get().log("warning: one or more feature modules failed to register");
     }
 
     submitEditorElements();
@@ -649,7 +688,7 @@ void Hud::tick(sdk::Player *player) {
     // submitted together, so each overlay keeps its own visible commands.
     appendDebugDrawCommands(player, commands);
 
-    if (gShow) {
+    if (gShow && settings.getBool("moduleHudEnabled", false)) {
         const float scale = static_cast<float>(std::clamp(settings.getDouble("hudScale", 1.0), 0.6, 2.5));
         const float x = clampHudX(static_cast<float>(settings.getInt("hudX", 12)), surface);
         const float y = clampHudY(static_cast<float>(settings.getInt("hudY", 12)), surface);
