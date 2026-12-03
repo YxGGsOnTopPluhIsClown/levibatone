@@ -188,7 +188,7 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
 
     const bool pathfindCommand =
         command == "goto" || command == "mine" || command == "getto" ||
-        command == "getToBlock" || command == "farm" || command == "follow" ||
+        command == "gettoblock" || command == "farm" || command == "follow" ||
         command == "explore";
     if (pathfindCommand && !Settings::get().getBool("modulePathfindEnabled", false)) {
         return {"Pathfind module is OFF. Enable Pathfind in LeviLauncher Modules first."};
@@ -254,7 +254,7 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
         return {"mining " + mMineTarget};
     }
 
-    if (command == "getto" || command == "getToBlock") {
+    if (command == "getto" || command == "gettoblock") {
         if (args.size() < 2) return {"usage: getto <block>"};
         invalidatePendingResults();
         mMode = Mode::GotoBlock;
