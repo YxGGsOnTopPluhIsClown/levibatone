@@ -692,8 +692,18 @@ bool Bot::loadBuild(const std::string &file, const BlockPos &origin) {
             log("invalid .litematic (gzip/NBT/regions)");
             return false;
         }
+
+        const std::size_t maxCells = static_cast<std::size_t>(
+            std::clamp(Settings::get().getInt("schematicMaxBlocks", 100000), 1000, 200000));
+        if (cells.size() > maxCells) {
+            log("litematic exceeds schematicMaxBlocks (" + std::to_string(maxCells) + ")");
+            return false;
+        }
+
+        const bool skipAir = Settings::get().getBool("schematicSkipAir", false);
         mBuildCells.reserve(cells.size());
         for (auto &cell : cells) {
+            if (skipAir && World::nameMatches(cell.name, "air")) continue;
             mBuildCells.push_back({BlockPos{origin.x + cell.pos.x, origin.y + cell.pos.y,
                                             origin.z + cell.pos.z},
                                    cell.name});
@@ -718,8 +728,14 @@ bool Bot::loadBuild(const std::string &file, const BlockPos &origin) {
         return false;
     }
     const int sx = (*size)[0].asInt(), sy = (*size)[1].asInt(), sz = (*size)[2].asInt();
-    if (sx <= 0 || sy <= 0 || sz <= 0 || static_cast<std::int64_t>(sx) * sy * sz > 100000) {
-        log("structure too large or invalid size");
+    const std::uint64_t maxCells = static_cast<std::uint64_t>(
+        std::clamp(Settings::get().getInt("schematicMaxBlocks", 100000), 1000, 200000));
+    if (sx <= 0 || sy <= 0 || sz <= 0 ||
+        static_cast<std::uint64_t>(sx) > maxCells / static_cast<std::uint64_t>(sy) ||
+        static_cast<std::uint64_t>(sx) * static_cast<std::uint64_t>(sy) >
+            maxCells / static_cast<std::uint64_t>(sz)) {
+        log("structure too large or invalid size (schematicMaxBlocks=" +
+            std::to_string(maxCells) + ")");
         return false;
     }
 
@@ -760,7 +776,12 @@ bool Bot::loadBuild(const std::string &file, const BlockPos &origin) {
         log("invalid block_indices layer");
         return false;
     }
+    if (layer0->size() > maxCells) {
+        log("structure block layer exceeds schematicMaxBlocks (" + std::to_string(maxCells) + ")");
+        return false;
+    }
 
+    const bool skipAir = Settings::get().getBool("schematicSkipAir", false);
     mBuildCells.reserve(layer0->size());
     for (std::size_t i = 0; i < layer0->size(); ++i) {
         const std::int32_t index = (*layer0)[i].asInt(-1);
@@ -770,6 +791,7 @@ bool Bot::loadBuild(const std::string &file, const BlockPos &origin) {
         const auto nameIt = entry->find("name");
         const std::string *name = nameIt != entry->end() ? nameIt->second.asString() : nullptr;
         if (!name || name->empty()) continue;
+        if (skipAir && World::nameMatches(*name, "air")) continue;
         const int x = static_cast<int>(i % static_cast<std::size_t>(sx));
         const int z = static_cast<int>((i / static_cast<std::size_t>(sx)) % static_cast<std::size_t>(sz));
         const int y = static_cast<int>(i / (static_cast<std::size_t>(sx) * static_cast<std::size_t>(sz)));
@@ -828,7 +850,8 @@ bool Bot::tickDirectPlace(sdk::Player *player) {
     auto startBuild = core::actions.startBuild.load(std::memory_order_acquire);
     if (mExecutor.lookBlock(player, task.click) && mode && startBuild && mBuildCooldown <= 0) {
         startBuild(mode, &task.click, task.face, 0);
-        mBuildCooldown = 4;
+        mBuildCooldown = std::clamp(
+            Settings::get().getInt("schematicPlaceCooldownTicks", 4), 1, 20);
     }
     mExecutor.tick(player);
     return true;
