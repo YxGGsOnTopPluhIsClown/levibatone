@@ -191,10 +191,10 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
         command == "gettoblock" || command == "farm" || command == "follow" ||
         command == "explore";
     if (pathfindCommand && !Settings::get().getBool("modulePathfindEnabled", false)) {
-        return {"Pathfind module is OFF. Enable Pathfind in LeviLauncher Modules first."};
+        return {"Pathfind submodule is OFF. Enable it inside LeviBatone > Pathfind first."};
     }
     if (command == "build" && !Settings::get().getBool("moduleSchematicEnabled", false)) {
-        return {"Schematics module is OFF. Enable Schematics in LeviLauncher Modules first."};
+        return {"Schematics submodule is OFF. Enable it inside LeviBatone > Schematics first."};
     }
 
     if (command == "goto") {
