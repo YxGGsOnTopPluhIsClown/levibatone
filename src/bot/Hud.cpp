@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <fstream>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -95,6 +96,7 @@ void onToggle(std::string_view moduleId, bool enabled) {
 }
 
 void onConfigChanged(std::string_view moduleId, std::string_view key, std::string_view value) {
+    (void)moduleId;
     if (key == kCommandKey) {
         // Commands must be prefixed with "!" so restored config values never
         // auto-trigger the bot on game start.
@@ -156,8 +158,10 @@ void submitEditorElements() {
             .snapFlags = pl::modmenu::HudSnapGrid | pl::modmenu::HudSnapScreenCenter
         }
     }};
-    pl::modmenu::submitHudEditorElements(kModuleId, statusElements);
-    pl::modmenu::submitHudEditorElements(kDebugModuleId, debugElements);
+    pl::modmenu::submitHudEditorElements(
+        kModuleId, std::span<const pl::modmenu::HudEditorElement>(statusElements.data(), statusElements.size()));
+    pl::modmenu::submitHudEditorElements(
+        kDebugModuleId, std::span<const pl::modmenu::HudEditorElement>(debugElements.data(), debugElements.size()));
 }
 
 } // namespace
