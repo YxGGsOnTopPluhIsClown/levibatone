@@ -8,6 +8,7 @@
 #include <fstream>
 
 #include "../core/GameActions.hpp"
+#include "Hud.hpp"
 #include "Settings.hpp"
 #include "World.hpp"
 #include "levibatone/sdk/client/ClientInstance.hpp"
@@ -75,9 +76,12 @@ Bot &Bot::get() {
 }
 
 void Bot::log(std::string text) {
-    std::lock_guard lock(mMessageMutex);
-    mMessages.push_back({std::move(text), 200});
-    if (mMessages.size() > 6) mMessages.erase(mMessages.begin());
+    {
+        std::lock_guard lock(mMessageMutex);
+        mMessages.push_back({std::move(text), 200});
+        if (mMessages.size() > 6) mMessages.erase(mMessages.begin());
+    }
+    Hud::notifyBotOutputChanged();
 }
 
 std::vector<Bot::Message> Bot::messages() {
@@ -419,6 +423,12 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
 
     if (command == "status") {
         feedback.push_back("mode: " + modeLabel());
+        feedback.push_back(
+            std::string("modules: visual=") + (Settings::get().getBool("moduleVisualEnabled") ? "ON" : "OFF") +
+            " hud=" + (Settings::get().getBool("moduleHudEnabled") ? "ON" : "OFF") +
+            " pathfind=" + (Settings::get().getBool("modulePathfindEnabled") ? "ON" : "OFF") +
+            " parkour=" + (Settings::get().getBool("moduleParkourEnabled") ? "ON" : "OFF") +
+            " schematics=" + (Settings::get().getBool("moduleSchematicEnabled") ? "ON" : "OFF"));
         feedback.push_back(std::string("camera-turn hook: ") +
                            (core::actions.applyTurnDelta ? "ready" : "missing"));
         feedback.push_back(std::string("GameMode instance: ") +
