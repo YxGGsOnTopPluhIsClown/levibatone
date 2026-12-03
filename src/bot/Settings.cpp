@@ -44,6 +44,7 @@ const std::unordered_map<std::string, std::string> kDefaults{
     {"hudWidth", "300"},
     {"hudHeight", "80"},
     {"hudShowCommandOutput", "true"},
+    {"hudVisible", "true"},
     {"showStartStopButton", "true"}, // retained for settings-file migration
     {"showStopButton", "true"},
     {"showPauseResumeButton", "true"},
@@ -93,7 +94,8 @@ Settings::Settings() : mValues(kDefaults) {}
 
 bool Settings::getBool(std::string_view key, bool fallback) const {
     // Parkour movement is unavailable until its LeviLauncher module is enabled.
-    if (key == "allowParkour") {
+    if (key == "allowParkour" || key == "allowDiagonalAscend" ||
+        key == "allowDiagonalDescend") {
         const auto moduleIt = mValues.find("moduleParkourEnabled");
         if (moduleIt == mValues.end() || !parseBool(moduleIt->second)) return false;
     }
