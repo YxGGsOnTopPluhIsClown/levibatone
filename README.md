@@ -43,7 +43,7 @@ A Baritone-style pathfinding bot for **Minecraft: Bedrock Edition**, packaged as
 
 ## Settings (defaults = Baritone)
 
-`allowBreak=true`, `allowPlace=true`, `allowSprint=true`, `allowDownward=true`, `maxFallHeightNoWater=3`, `costHeuristic=3.563`, `blockPlacementPenalty=20`, `blockBreakAdditionalPenalty=2`, `jumpPenalty=2`, `walkOnWaterOnePenalty=3`, `mineGoalUpdateInterval=5`, `movementTimeoutTicks=100`, `maxNodes=15000`, `primaryTimeoutMs=300`, `failureTimeoutMs=1500`, `mineScanRadius=24`, `followRadius=3`, `followRange=30`, `followUpdateInterval=10`, `exploreForBlocks=true`, `farmReplant=true`, `allowParkour=false`, `parkourMaxJumpBlocks=4`, `hudX=12`, `hudY=12`, `hudScale=1.0`, `debugX=12`, `debugY=220`, `debugScale=1.0`, `stopButtonWidth=1.4`, `stopButtonHeight=1.0`, `allowDiagonalAscend=false`, `allowDiagonalDescend=false`
+`allowBreak=true`, `allowPlace=true`, `allowSprint=true`, `allowDownward=true`, `maxFallHeightNoWater=3`, `costHeuristic=3.563`, `blockPlacementPenalty=20`, `blockBreakAdditionalPenalty=2`, `jumpPenalty=2`, `walkOnWaterOnePenalty=3`, `mineGoalUpdateInterval=5`, `movementTimeoutTicks=100`, `maxNodes=15000`, `primaryTimeoutMs=300`, `failureTimeoutMs=1500`, `mineScanRadius=24`, `followRadius=3`, `followRange=30`, `followUpdateInterval=10`, `exploreForBlocks=true`, `farmReplant=true`, `allowParkour=false`, `parkourMaxJumpBlocks=4`, `hudX=12`, `hudY=12`, `hudWidth=300`, `hudHeight=80`, `hudScale=1.0`, `debugX=12`, `debugY=220`, `debugWidth=360`, `debugHeight=220`, `debugScale=1.0`, `stopButtonWidth=1.4`, `stopButtonHeight=1.0`, `allowDiagonalAscend=false`, `allowDiagonalDescend=false`
 
 ## Build
 

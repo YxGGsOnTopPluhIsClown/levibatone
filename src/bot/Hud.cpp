@@ -90,6 +90,8 @@ bool registerStopButton(const std::string &modId) {
         .registerButton();
 }
 
+void submitEditorElements();
+
 void onToggle(std::string_view moduleId, bool enabled) {
     (void)moduleId;
     gShow = enabled;
@@ -120,6 +122,10 @@ void onConfigChanged(std::string_view moduleId, std::string_view key, std::strin
         // is managed by the launcher's button placement UI.
         registerStopButton(gModId);
     }
+    if (key == "hudX" || key == "hudY" || key == "hudWidth" || key == "hudHeight" ||
+        key == "debugX" || key == "debugY" || key == "debugWidth" || key == "debugHeight") {
+        submitEditorElements();
+    }
 }
 
 void submitEditorElements() {
@@ -133,8 +139,8 @@ void submitEditorElements() {
             .snapGroup = "levibatone",
             .x = static_cast<float>(settings.getInt("hudX", 12)),
             .y = static_cast<float>(settings.getInt("hudY", 12)),
-            .width = 300.0f,
-            .height = 80.0f,
+            .width = static_cast<float>(std::clamp(settings.getInt("hudWidth", 300), 120, 1200)),
+            .height = static_cast<float>(std::clamp(settings.getInt("hudHeight", 80), 40, 500)),
             .gridSize = 8.0f,
             .snapThreshold = 12.0f,
             .gridGap = 4.0f,
@@ -150,8 +156,8 @@ void submitEditorElements() {
             .snapGroup = "levibatone",
             .x = static_cast<float>(settings.getInt("debugX", 12)),
             .y = static_cast<float>(settings.getInt("debugY", 220)),
-            .width = 360.0f,
-            .height = 220.0f,
+            .width = static_cast<float>(std::clamp(settings.getInt("debugWidth", 360), 120, 1200)),
+            .height = static_cast<float>(std::clamp(settings.getInt("debugHeight", 220), 40, 700)),
             .gridSize = 8.0f,
             .snapThreshold = 12.0f,
             .gridGap = 4.0f,
@@ -182,6 +188,8 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
         .config("hudX", "HUD X position", pl::modmenu::ConfigType::SliderInt, "12", "0", "4096")
         .config("hudY", "HUD Y position", pl::modmenu::ConfigType::SliderInt, "12", "0", "4096")
         .config("hudScale", "HUD text scale", pl::modmenu::ConfigType::SliderFloat, "1.0", "0.6", "2.5")
+        .config("hudWidth", "HUD width", pl::modmenu::ConfigType::SliderInt, "300", "120", "1200")
+        .config("hudHeight", "HUD height", pl::modmenu::ConfigType::SliderInt, "80", "40", "500")
         .config("hudShowCommandOutput", "Show command output at top-right", pl::modmenu::ConfigType::Toggle, "true")
         .config("stopButtonWidth", "STOP button width", pl::modmenu::ConfigType::SliderFloat, "1.4", "0.6", "4.0")
         .config("stopButtonHeight", "STOP button height", pl::modmenu::ConfigType::SliderFloat, "1.0", "0.6", "2.0");
@@ -196,6 +204,8 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
         .config("debugX", "Debug X position", pl::modmenu::ConfigType::SliderInt, "12", "0", "4096")
         .config("debugY", "Debug Y position", pl::modmenu::ConfigType::SliderInt, "220", "0", "4096")
         .config("debugScale", "Debug text scale", pl::modmenu::ConfigType::SliderFloat, "1.0", "0.6", "2.5")
+        .config("debugWidth", "Debug width", pl::modmenu::ConfigType::SliderInt, "360", "120", "1200")
+        .config("debugHeight", "Debug height", pl::modmenu::ConfigType::SliderInt, "220", "40", "700")
         .config("debugShowPosition", "Show position", pl::modmenu::ConfigType::Toggle, "true")
         .config("debugShowRotation", "Show rotation", pl::modmenu::ConfigType::Toggle, "true")
         .config("debugShowStateVector", "Show state vector", pl::modmenu::ConfigType::Toggle, "true")
