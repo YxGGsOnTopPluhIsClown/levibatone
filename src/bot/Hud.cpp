@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cctype>
 #include <charconv>
 #include <fstream>
 #include <initializer_list>
@@ -80,15 +81,7 @@ void submitEditorElements();
 void startPendingCommand() {
     Bot &bot = Bot::get();
     if (!gShow) {
-        bot.log("enable LeviBatone in Modules before starting a task");
-        return;
-    }
-    if (!gRuntimeReady) {
-        bot.log("START blocked: Minecraft runtime hooks are not ready. Check game-version compatibility and Preloader logs.");
-        return;
-    }
-    if (bot.mode() != Bot::Mode::Idle || bot.executorHasPath()) {
-        bot.log("a task is already active; use the STOP HUD button before starting another");
+        bot.log("enable LeviBatone in Modules before using commands");
         return;
     }
 
@@ -104,6 +97,26 @@ void startPendingCommand() {
     if (!command.empty() && command.front() == '!') command.erase(0, 1);
     if (command.empty()) {
         bot.log("enter a command above, then press START");
+        return;
+    }
+
+    std::string commandName = command;
+    const auto space = commandName.find_first_of(" \\t");
+    if (space != std::string::npos) commandName.erase(space);
+    std::transform(commandName.begin(), commandName.end(), commandName.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+
+    // Read-only diagnostics and help must work even while native game hooks
+    // are unavailable, so the user can see exactly why gameplay commands stop.
+    const bool diagnosticCommand =
+        commandName == "status" || commandName == "settings" || commandName == "help";
+    if (!gRuntimeReady && !diagnosticCommand) {
+        bot.log("START blocked: native Minecraft hooks are not ready. Run 'status' to see which hooks are missing.");
+        return;
+    }
+    if (gRuntimeReady && !diagnosticCommand &&
+        (bot.mode() != Bot::Mode::Idle || bot.executorHasPath())) {
+        bot.log("a task is already active; use the STOP HUD button before starting another");
         return;
     }
 
