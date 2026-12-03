@@ -12,6 +12,7 @@ namespace levibatone::bot {
 namespace {
 
 const std::unordered_map<std::string, std::string> kDefaults{
+    {"command", ""},
     {"allowBreak", "true"},
     {"allowPlace", "true"},
     {"allowSprint", "true"},
@@ -151,7 +152,9 @@ std::vector<std::string> Settings::set(std::string_view key, std::string_view va
         }
         return true;
     }();
-    if (!isBool && !isNumber && !isColor) {
+    const bool isCommandText = keyText == "command" && value.size() <= 256 &&
+        value.find_first_of("\\r\\n") == std::string_view::npos;
+    if (!isBool && !isNumber && !isColor && !isCommandText) {
         return {std::string("invalid value: ") + std::string(value)};
     }
 
