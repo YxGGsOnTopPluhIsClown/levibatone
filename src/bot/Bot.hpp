@@ -40,6 +40,7 @@ public:
     std::vector<std::string> executeCommand(const std::string &line);
 
     void stop();
+    void shutdownWorkers();
     void log(std::string text);
 
     Mode mode() const { return mMode; }
@@ -102,6 +103,7 @@ private:
     int mBuildBroken = 0;
     int mBuildSkipped = 0;
     int mBuildCooldown = 0;
+    bool mBuildPaused = false;
     std::optional<PlaceTask> mDirectPlaceTarget;
     int mDirectPlaceTicks = 0;
 
@@ -114,6 +116,8 @@ private:
     std::mutex mScanMutex;
     std::optional<ScanResult> mPendingScan;
     std::atomic<bool> mScanComputing{false};
+    std::thread mPathWorker;
+    std::thread mScanWorker;
 
     Executor mExecutor;
 

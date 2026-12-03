@@ -54,7 +54,7 @@ jobs:
           body: |
             Automated release for tag `${{ github.ref_name }}`, built from commit ${{ github.sha }}.
 
-            Target: Minecraft 1.26.60 (arm64-v8a), LeviLauncher native mod (`preload-native`).
+            Targets: Minecraft 1.26.60.x baseline and 1.26.66.x compatibility candidate (arm64-v8a), LeviLauncher native mod (`preload-native`). 1.26.66.1 still requires signature scan and in-game validation.
 
             Install via LeviLauncher: Mods → Add Mod → import `LeviBatone.levipack`.
           files: artifacts/*

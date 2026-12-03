@@ -110,6 +110,14 @@ std::string Bot::modeLabel() const {
 
 std::string Bot::miningTarget() const { return mMineTarget; }
 
+void Bot::shutdownWorkers() {
+    ++mGeneration;
+    if (mPathWorker.joinable()) mPathWorker.join();
+    if (mScanWorker.joinable()) mScanWorker.join();
+    mComputing = false;
+    mScanComputing = false;
+}
+
 void Bot::stop() {
     if (mMode == Mode::Idle && !mExecutor.hasPath()) return;
     mMode = Mode::Idle;
@@ -122,16 +130,16 @@ void Bot::stop() {
     mFollowTarget = nullptr;
     mBuildCells.clear();
     mBuildCursor = 0;
+    mBuildPaused = false;
     mDirectPlaceTarget.reset();
     mPendingPath.reset();
     mPendingScan.reset();
-    mComputing = false;
-    mScanComputing = false;
     ++mGeneration;
     mExecutor.reset();
 }
 
 void Bot::onWorldLeft() {
+    shutdownWorkers();
     mMode = Mode::Idle;
     mGoal.reset();
     mBlacklist.clear();
@@ -282,8 +290,57 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
         return {mFollowName.empty() ? "following nearest player" : "following " + mFollowName};
     }
 
+    if (command == "build" && args.size() >= 2) {
+        const std::string subcommand = toLower(args[1]);
+        if (subcommand == "status") {
+            return {"build: " + std::to_string(mBuildCursor) + "/" +
+                    std::to_string(mBuildCells.size()) + " | placed " +
+                    std::to_string(mBuildPlaced) + " | broken " +
+                    std::to_string(mBuildBroken) + " | skipped " +
+                    std::to_string(mBuildSkipped) + (mBuildPaused ? " | paused" : "")};
+        }
+        if (subcommand == "pause") {
+            if (mMode != Mode::Build) return {"no active schematic build"};
+            mBuildPaused = true;
+            mExecutor.reset();
+            mDirectPlaceTarget.reset();
+            return {"schematic build paused"};
+        }
+        if (subcommand == "resume") {
+            if (mMode != Mode::Build) return {"no active schematic build"};
+            mBuildPaused = false;
+            return {"schematic build resumed"};
+        }
+        if (subcommand == "skip") {
+            if (mMode != Mode::Build || mBuildCursor >= mBuildCells.size()) return {"no current build cell to skip"};
+            ++mBuildCursor;
+            ++mBuildSkipped;
+            mGoal.reset();
+            mExecutor.reset();
+            mDirectPlaceTarget.reset();
+            return {"skipped current build cell"};
+        }
+        if (subcommand == "list") {
+            std::vector<std::string> result{"schematics in " + mBuildDir.string() + ":"};
+            std::error_code ec;
+            int shown = 0;
+            if (std::filesystem::exists(mBuildDir, ec)) {
+                for (std::filesystem::directory_iterator it(mBuildDir, ec), end;
+                     !ec && it != end && shown < 20; it.increment(ec)) {
+                    if (!it->is_regular_file(ec)) continue;
+                    const auto ext = toLower(it->path().extension().string());
+                    if (ext != ".litematic" && ext != ".mcstructure") continue;
+                    result.push_back(it->path().filename().string());
+                    ++shown;
+                }
+            }
+            if (shown == 0) result.push_back("(no schematic files found)");
+            return result;
+        }
+    }
+
     if (command == "build") {
-        if (args.size() < 2) return {"usage: build <name.mcstructure>"};
+        if (args.size() < 2) return {"usage: build <file> | list | status | pause | resume | skip"};
         std::string file = args[1];
         if (file.find(".mcstructure") == std::string::npos &&
             file.find(".litematic") == std::string::npos) {
@@ -356,6 +413,7 @@ std::vector<std::string> Bot::executeCommand(const std::string &line) {
         return {
             "goto <x> [y] <z> - path to position",
             "mine <block> [count] - find and mine blocks",
+            "build list/status/pause/resume/skip - manage schematics",
             "stop - cancel the bot",
             "set <key> <value> - change a setting",
             "settings - list settings",
@@ -417,7 +475,8 @@ void Bot::requestPath(sdk::Player *player) {
 
     const std::uint32_t generation = mGeneration;
     mComputing = true;
-    std::thread([this, start, goal, budget, generation]() {
+    if (mPathWorker.joinable()) mPathWorker.join();
+    mPathWorker = std::thread([this, start, goal, budget, generation]() {
         auto path = Pathfinder::calculate(start, goal, budget);
         if (generation != mGeneration.load()) {
             mComputing = false;
@@ -428,7 +487,7 @@ void Bot::requestPath(sdk::Player *player) {
             mPendingPath = std::move(path);
         }
         mComputing = false;
-    }).detach();
+    });
 }
 
 void Bot::requestScan(const BlockPos &feet) {
@@ -442,7 +501,8 @@ void Bot::requestScan(const BlockPos &feet) {
     const std::uint32_t generation = mGeneration;
 
     mScanComputing = true;
-    std::thread([this, feet, target, blacklist, radius, blockBudget, generation, cropMode]() {
+    if (mScanWorker.joinable()) mScanWorker.join();
+    mScanWorker = std::thread([this, feet, target, blacklist, radius, blockBudget, generation, cropMode]() {
         ScanResult result;
         const World &world = World::get();
         int checked = 0;
@@ -483,7 +543,7 @@ void Bot::requestScan(const BlockPos &feet) {
             mPendingScan = std::move(result);
         }
         mScanComputing = false;
-    }).detach();
+    });
 }
 
 void Bot::adoptPendingScan(const BlockPos &feet) {
@@ -629,6 +689,7 @@ bool Bot::loadBuild(const std::string &file, const BlockPos &origin) {
     mBuildSkipped = 0;
     mBuildCooldown = 0;
     mBuildFile = file;
+    mBuildPaused = false;
 
     std::error_code ec;
     const fs::path path = mBuildDir / file;
@@ -661,9 +722,13 @@ bool Bot::loadBuild(const std::string &file, const BlockPos &origin) {
         return false;
     }
     const nbt::Compound *rootObj = root.asCompound();
-    const auto sizeIt = rootObj ? rootObj->find("size") : rootObj->end();
+    if (!rootObj) {
+        log("invalid structure root compound");
+        return false;
+    }
+    const auto sizeIt = rootObj->find("size");
     const nbt::List *size = sizeIt != rootObj->end() ? sizeIt->second.asList() : nullptr;
-    if (!rootObj || !size || size->size() != 3) {
+    if (!size || size->size() != 3) {
         log("missing size in structure");
         return false;
     }
@@ -675,15 +740,31 @@ bool Bot::loadBuild(const std::string &file, const BlockPos &origin) {
 
     const auto structureIt = rootObj->find("structure");
     const nbt::Compound *structure = structureIt != rootObj->end() ? structureIt->second.asCompound() : nullptr;
-    const auto indicesIt = structure ? structure->find("block_indices") : structure->end();
+    if (!structure) {
+        log("missing structure compound");
+        return false;
+    }
+    const auto indicesIt = structure->find("block_indices");
     const nbt::Compound *indices = indicesIt != structure->end() ? indicesIt->second.asCompound() : nullptr;
-    const auto dataIt = indices ? indices->find("data") : indices->end();
+    if (!indices) {
+        log("missing block_indices compound");
+        return false;
+    }
+    const auto dataIt = indices->find("data");
     const nbt::List *layers = dataIt != indices->end() ? dataIt->second.asList() : nullptr;
-    const auto paletteIt = structure ? structure->find("palette") : structure->end();
+    const auto paletteIt = structure->find("palette");
     const nbt::Compound *paletteRoot = paletteIt != structure->end() ? paletteIt->second.asCompound() : nullptr;
-    const auto defaultIt = paletteRoot ? paletteRoot->find("default") : paletteRoot->end();
+    if (!paletteRoot) {
+        log("missing palette compound");
+        return false;
+    }
+    const auto defaultIt = paletteRoot->find("default");
     const nbt::Compound *def = defaultIt != paletteRoot->end() ? defaultIt->second.asCompound() : nullptr;
-    const auto blockPaletteIt = def ? def->find("block_palette") : def->end();
+    if (!def) {
+        log("missing default palette");
+        return false;
+    }
+    const auto blockPaletteIt = def->find("block_palette");
     const nbt::List *palette = blockPaletteIt != def->end() ? blockPaletteIt->second.asList() : nullptr;
     if (!layers || layers->empty() || !palette) {
         log("missing block_indices or block_palette");
@@ -700,7 +781,8 @@ bool Bot::loadBuild(const std::string &file, const BlockPos &origin) {
         const std::int32_t index = (*layer0)[i].asInt(-1);
         if (index < 0 || index >= static_cast<std::int32_t>(palette->size())) continue;
         const nbt::Compound *entry = (*palette)[static_cast<std::size_t>(index)].asCompound();
-        const auto nameIt = entry ? entry->find("name") : entry->end();
+        if (!entry) continue;
+        const auto nameIt = entry->find("name");
         const std::string *name = nameIt != entry->end() ? nameIt->second.asString() : nullptr;
         if (!name || name->empty()) continue;
         const int x = static_cast<int>(i % static_cast<std::size_t>(sx));
@@ -768,6 +850,12 @@ bool Bot::tickDirectPlace(sdk::Player *player) {
 }
 
 void Bot::tickBuild(sdk::Player *player) {
+    if (!player) return;
+    if (mBuildPaused) {
+        mExecutor.reset(player);
+        mDirectPlaceTarget.reset();
+        return;
+    }
     if (mBuildCursor >= mBuildCells.size()) {
         log("build complete: " + std::to_string(mBuildPlaced) + " placed, " +
             std::to_string(mBuildBroken) + " broken, " + std::to_string(mBuildSkipped) + " skipped");

@@ -27,10 +27,6 @@ std::string missingSignatures() {
         memory::SignatureId::ClientInstanceUpdate,
         memory::SignatureId::ClientInstanceGetLocalPlayer,
         memory::SignatureId::BlockSourceGetBlock,
-        memory::SignatureId::GameModeStartDestroyBlock,
-        memory::SignatureId::SurvivalModeStartDestroyBlock,
-        memory::SignatureId::GameModeStartBuildBlock,
-        memory::SignatureId::SurvivalModeStartBuildBlock,
         memory::SignatureId::LocalPlayerApplyTurnDelta,
     };
     for (const auto id : kRequired) {
@@ -57,13 +53,17 @@ bool load() {
 
 bool enable() {
     if (!memory::resolveAll()) {
-        if (self) self->getLogger().error("signature resolution failed entirely; is this Minecraft 1.26.60?");
+        if (self) self->getLogger().error("no supported Bedrock signatures resolved; bot disabled safely");
         return false;
     }
 
     const std::string missing = missingSignatures();
     if (!missing.empty()) {
-        if (self) self->getLogger().warn("some signatures unresolved (ids: {}); affected features disabled", missing);
+        if (self) self->getLogger().error(
+            "required native signatures are missing (ids: {}). This client build is not verified; "
+            "LeviBatone was not enabled to avoid a crash.", missing);
+        memory::clear();
+        return false;
     }
 
     // Wire SDK function pointers.
@@ -72,7 +72,7 @@ bool enable() {
         sdk::function<GameActions::TurnDeltaFn>(memory::SignatureId::LocalPlayerApplyTurnDelta);
 
     if (!installHooks()) {
-        if (self) self->getLogger().error("could not install the player tick hook; the bot cannot run");
+        if (self) self->getLogger().error("required player/client hooks could not be installed; bot disabled safely");
         return false;
     }
 
@@ -90,6 +90,7 @@ bool enable() {
 bool disable() {
     bot::Settings::get().persist();
     bot::Bot::get().stop();
+    bot::Bot::get().shutdownWorkers();
     bot::Bot::get().onWorldLeft();
     bot::Hud::disable();
     uninstallHooks();
@@ -105,6 +106,7 @@ bool disable() {
 }
 
 bool unload() {
+    bot::Bot::get().shutdownWorkers();
     self = nullptr;
     return true;
 }
