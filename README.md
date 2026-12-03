@@ -12,7 +12,7 @@ A Baritone-style pathfinding bot for **Minecraft: Bedrock Edition**, packaged as
 - **Movements** — walk, diagonal (corner-cut safe), ascend, fall, mine-down, pillar, bridge, ladder, swim, and configurable 2-4 block parkour. Parkour rejects unknown or dangerous gap floors and starts jumps before the edge.
 - **Block interaction** — breaks and places blocks through the game's own GameMode functions, honoring `allowBreak` / `allowPlace`
 - **Costs** — Baritone's exact ActionCosts model (walk 20/4.317, jump = fall(1.25) − fall(0.25), fall simulation, placement/break/jump penalties) and the 3.563 cost heuristic
-- **Bot module** — nested **Customize Visual**, **HUD**, **Pathfind**, and **Parkour** settings categories. Commands are staged while typing and only run after pressing START; the same floating button stops an active task.
+- **Bot module** — nested **Customize Visual**, **HUD**, **Pathfind**, **Parkour**, and **Schematics** settings categories. Commands are staged while typing and only run after pressing START; the same floating button stops an active task.
 - **Settings** — Baritone-named settings (`set allowBreak false`, `set maxNodes 20000`, ...)
 
 ## Install
@@ -43,26 +43,21 @@ A Baritone-style pathfinding bot for **Minecraft: Bedrock Edition**, packaged as
 
 ## Settings (defaults = Baritone)
 
-`allowBreak=true`, `allowPlace=true`, `allowSprint=true`, `allowDownward=true`, `maxFallHeightNoWater=3`, `costHeuristic=3.563`, `blockPlacementPenalty=20`, `blockBreakAdditionalPenalty=2`, `jumpPenalty=2`, `walkOnWaterOnePenalty=3`, `mineGoalUpdateInterval=5`, `movementTimeoutTicks=100`, `maxNodes=15000`, `primaryTimeoutMs=300`, `failureTimeoutMs=1500`, `mineScanRadius=24`, `followRadius=3`, `followRange=30`, `followUpdateInterval=10`, `exploreForBlocks=true`, `farmReplant=true`, `allowParkour=false`, `parkourMaxJumpBlocks=4`, `hudX=12`, `hudY=12`, `hudWidth=300`, `hudHeight=80`, `hudScale=1.0`, `debugX=12`, `debugY=220`, `debugWidth=360`, `debugHeight=220`, `debugScale=1.0`, `stopButtonWidth=1.4`, `stopButtonHeight=1.0`, `allowDiagonalAscend=false`, `allowDiagonalDescend=false`
+`allowBreak=true`, `allowPlace=true`, `allowSprint=true`, `allowDownward=true`, `maxFallHeightNoWater=3`, `costHeuristic=3.563`, `blockPlacementPenalty=20`, `blockBreakAdditionalPenalty=2`, `jumpPenalty=2`, `walkOnWaterOnePenalty=3`, `mineGoalUpdateInterval=5`, `movementTimeoutTicks=100`, `maxNodes=15000`, `primaryTimeoutMs=300`, `failureTimeoutMs=1500`, `mineScanRadius=24`, `followRadius=3`, `followRange=30`, `followUpdateInterval=10`, `exploreForBlocks=true`, `farmReplant=true`, `allowParkour=false`, `parkourMaxJumpBlocks=4`, `schematicSkipAir=false`, `schematicMaxBlocks=100000`, `schematicPlaceCooldownTicks=4`, `hudX=12`, `hudY=12`, `hudWidth=300`, `hudHeight=80`, `hudScale=1.0`, `debugX=12`, `debugY=220`, `debugWidth=360`, `debugHeight=220`, `debugScale=1.0`, `stopButtonWidth=1.4`, `stopButtonHeight=1.0`, `allowDiagonalAscend=false`, `allowDiagonalDescend=false`
 
 ## Build
 
-### On-device (Termux, arm64 Android)
+### GitHub Actions (recommended)
 
-```sh
-pkg install clang python git
-git clone --depth 1 https://github.com/LiteLDev/preloader-android ../sdk-preloader
-# vendored deps (fmt + entt) into third_party/:
-git clone --depth 1 --branch 11.2.0 https://github.com/fmtlib/fmt.git levibatone/third_party/fmt
-git clone --depth 1 https://github.com/skypjack/entt.git levibatone/third_party/entt
-cd levibatone && ./build.sh
-```
+Build the Android arm64 package with the repository's GitHub Actions workflow. It uses the pinned Android NDK r28c toolchain and uploads the `.levipack` artifact when the build succeeds.
 
-Produces `build/liblevibatone.so` and `build/LeviBatone.levipack`.
+1. Open the [Build workflow](https://github.com/YxGGsOnTopPluhIsClown/levibatone/actions/workflows/build.yml).
+2. Select branch `ai/levibatone-1.26.66-upgrade` when running it manually.
+3. Wait for the workflow to complete successfully, then download the artifact from that run.
 
-### CI / desktop
+### Local / desktop
 
-`xmake f -y -p android -a arm64-v8a -m release --ndk=<ndk> && xmake -y` (GitHub Actions workflow included).
+`xmake f -y -p android -a arm64-v8a -m release --ndk=<ndk> && xmake -y` (the checked-in GitHub Actions workflow is the reference Android build configuration).
 
 ## Compatibility
 
