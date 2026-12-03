@@ -29,7 +29,9 @@ constexpr const char *kHudModuleId = "levibatone.hud";
 constexpr const char *kPathfindModuleId = "levibatone.pathfind";
 constexpr const char *kParkourModuleId = "levibatone.parkour";
 constexpr const char *kSchematicModuleId = "levibatone.schematic";
-constexpr const char *kStopButtonId = "levibatone.stop";
+constexpr const char *kHudStopButtonId = "levibatone.hud.stop";
+constexpr const char *kHudPauseButtonId = "levibatone.hud.pause";
+constexpr const char *kStartCommandKey = "startCommand";
 constexpr const char *kCommandKey = "command";
 constexpr const char *kShowKey = "show";
 constexpr const char *kFontId = "levibatone.font";
@@ -73,61 +75,102 @@ bool settingBool(std::string_view value) {
     return value == "true" || value == "1" || value == "on" || value == "yes";
 }
 
-bool registerStartStopButton(const std::string &modId) {
-    pl::modmenu::unregisterButton(kStopButtonId);
-    const Settings &settings = Settings::get();
-    if (!settings.getBool("moduleHudEnabled", false) ||
-        !settings.getBool("showStartStopButton", true)) return true;
+void submitEditorElements();
 
-    const float width = static_cast<float>(std::clamp(settings.getDouble("stopButtonWidth", 1.4), 0.6, 4.0));
-    const float height = static_cast<float>(std::clamp(settings.getDouble("stopButtonHeight", 1.0), 0.6, 2.0));
-    return pl::modmenu::ButtonBuilder(kStopButtonId, "Start / Stop Bot")
-        .modId(modId)
-        .moduleId(kModuleId)
-        .label("START / STOP")
-        .androidKeyCode(0)
-        .behavior(pl::modmenu::ButtonBehavior::Click)
-        .stylePreset(pl::modmenu::ButtonStylePreset::Accent)
-        .sizeScale(width, height)
-        .onEvent([](std::string_view buttonId, pl::modmenu::ButtonEvent event, float value) {
-            (void)buttonId;
-            (void)value;
-            if (event != pl::modmenu::ButtonEvent::Click) return;
+void startPendingCommand() {
+    Bot &bot = Bot::get();
+    if (!gShow) {
+        bot.log("enable LeviBatone in Modules before starting a task");
+        return;
+    }
+    if (!gRuntimeReady) {
+        bot.log("START blocked: Minecraft runtime hooks are not ready. Check game-version compatibility and Preloader logs.");
+        return;
+    }
+    if (bot.mode() != Bot::Mode::Idle || bot.executorHasPath()) {
+        bot.log("a task is already active; use the STOP HUD button before starting another");
+        return;
+    }
 
-            Bot &bot = Bot::get();
-            if (!gShow) {
-                bot.log("enable Bot module before starting a task");
-                return;
-            }
-            if (bot.mode() != Bot::Mode::Idle || bot.executorHasPath()) {
-                bot.stop();
-                bot.log("bot stopped");
-                return;
-            }
-            if (!gRuntimeReady) {
-                bot.log("menu is available, but bot runtime is disabled: required Minecraft signatures/hooks are not ready");
-                return;
-            }
+    std::string command = gPendingCommand;
+    const auto first = command.find_first_not_of(" \\t\\r\\n");
+    if (first == std::string::npos) {
+        bot.log("enter a command above, then press START");
+        return;
+    }
+    command.erase(0, first);
+    const auto last = command.find_last_not_of(" \\t\\r\\n");
+    if (last != std::string::npos) command.erase(last + 1);
+    if (!command.empty() && command.front() == '!') command.erase(0, 1);
+    if (command.empty()) {
+        bot.log("enter a command above, then press START");
+        return;
+    }
 
-            std::string command = gPendingCommand;
-            const auto first = command.find_first_not_of(" \t\r\n");
-            if (first == std::string::npos) {
-                bot.log("enter a command, then press START");
-                return;
-            }
-            command.erase(0, first);
-            const auto last = command.find_last_not_of(" \t\r\n");
-            if (last != std::string::npos) command.erase(last + 1);
-            if (!command.empty() && command.front() == '!') command.erase(0, 1);
-            if (command.empty()) {
-                bot.log("enter a command, then press START");
-                return;
-            }
-
-            for (const auto &line : bot.executeCommand(command)) bot.log(line);
-        })
-        .registerButton();
+    for (const auto &line : bot.executeCommand(command)) bot.log(line);
 }
+
+bool registerHudActionButtons(const std::string &modId) {
+    pl::modmenu::unregisterButton(kHudStopButtonId);
+    pl::modmenu::unregisterButton(kHudPauseButtonId);
+
+    const Settings &settings = Settings::get();
+    if (!settings.getBool("moduleHudEnabled", false)) return true;
+
+    bool ok = true;
+    if (settings.getBool("showStopButton", true)) {
+        const float width = static_cast<float>(
+            std::clamp(settings.getDouble("stopButtonWidth", 1.4), 0.6, 4.0));
+        const float height = static_cast<float>(
+            std::clamp(settings.getDouble("stopButtonHeight", 1.0), 0.6, 2.0));
+        const bool registered = pl::modmenu::ButtonBuilder(kHudStopButtonId, "Stop LeviBatone")
+            .modId(modId)
+            .moduleId(kModuleId)
+            .label("STOP")
+            .androidKeyCode(0)
+            .behavior(pl::modmenu::ButtonBehavior::Click)
+            .stylePreset(pl::modmenu::ButtonStylePreset::Accent)
+            .sizeScale(width, height)
+            .onEvent([](std::string_view buttonId, pl::modmenu::ButtonEvent event, float value) {
+                (void)buttonId;
+                (void)value;
+                if (event != pl::modmenu::ButtonEvent::Click) return;
+                Bot &bot = Bot::get();
+                const bool active = bot.mode() != Bot::Mode::Idle || bot.executorHasPath();
+                bot.stop();
+                bot.log(active ? "bot stopped" : "nothing to stop");
+            })
+            .registerButton();
+        ok = registered && ok;
+    }
+
+    if (settings.getBool("showPauseResumeButton", true)) {
+        const float width = static_cast<float>(
+            std::clamp(settings.getDouble("pauseButtonWidth", 2.4), 0.6, 4.0));
+        const float height = static_cast<float>(
+            std::clamp(settings.getDouble("pauseButtonHeight", 1.0), 0.6, 2.0));
+        const bool registered = pl::modmenu::ButtonBuilder(kHudPauseButtonId, "Pause / Resume LeviBatone")
+            .modId(modId)
+            .moduleId(kModuleId)
+            .label("PAUSE / RESUME")
+            .androidKeyCode(0)
+            .behavior(pl::modmenu::ButtonBehavior::Click)
+            .stylePreset(pl::modmenu::ButtonStylePreset::Accent)
+            .sizeScale(width, height)
+            .onEvent([](std::string_view buttonId, pl::modmenu::ButtonEvent event, float value) {
+                (void)buttonId;
+                (void)value;
+                if (event != pl::modmenu::ButtonEvent::Click) return;
+                Bot &bot = Bot::get();
+                if (bot.isPaused()) bot.resume();
+                else bot.pause();
+            })
+            .registerButton();
+        ok = registered && ok;
+    }
+    return ok;
+}
+
 void submitEditorElements();
 
 void onToggle(std::string_view moduleId, bool enabled) {
@@ -153,9 +196,7 @@ void onModuleToggle(std::string_view moduleId, bool enabled) {
     }
 
     if (moduleId == kHudModuleId) {
-        // The floating button belongs to the HUD module, so its visibility
-        // follows this module's ON/OFF state.
-        registerStartStopButton(gModId);
+        registerHudActionButtons(gModId);
     } else if (!enabled && moduleId == kPathfindModuleId) {
         if (Bot::get().mode() != Bot::Mode::Idle && Bot::get().mode() != Bot::Mode::Build) {
             Bot::get().stop();
@@ -272,9 +313,13 @@ std::uint32_t settingColor(const Settings &settings, const std::string &key,
 void onConfigChanged(std::string_view moduleId, std::string_view key, std::string_view value) {
     (void)moduleId;
     if (key == kCommandKey) {
-        // Editing the text field only stages a command. The floating
-        // START / STOP button is the only entry point that runs it.
+        // Editing the text field only stages a command. It runs only when
+        // the START button directly below this field is pressed.
         gPendingCommand = std::string(value);
+        return;
+    }
+    if (key == kStartCommandKey) {
+        startPendingCommand();
         return;
     }
     if (key == kShowKey) {
@@ -286,10 +331,12 @@ void onConfigChanged(std::string_view moduleId, std::string_view key, std::strin
     for (const auto &line : feedback) Bot::get().log(line);
 
     if (key == "stopButtonWidth" || key == "stopButtonHeight" ||
-        key == "showStartStopButton" || key == "moduleHudEnabled") {
-        // The external button belongs to the parent LeviBatone module.
-        // LeviLauncher's HUD Editor can drag its actual overlay position.
-        registerStartStopButton(gModId);
+        key == "pauseButtonWidth" || key == "pauseButtonHeight" ||
+        key == "showStopButton" || key == "showPauseResumeButton" ||
+        key == "moduleHudEnabled") {
+        // Both action overlays belong to the parent LeviBatone module, which
+        // makes them draggable in LeviLauncher's HUD Editor.
+        registerHudActionButtons(gModId);
     }
 
     if (key == "modulePathfindEnabled" && !settingBool(value)) {
@@ -596,7 +643,8 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
         .onToggle(onToggle)
         .onConfigChanged(onConfigChanged)
         .config(kShowKey, "Show HUD", pl::modmenu::ConfigType::Toggle, "true")
-        .config(kCommandKey, "Command", pl::modmenu::ConfigType::Text, "");
+        .config(kCommandKey, "Command", pl::modmenu::ConfigType::Text, "")
+        .config(kStartCommandKey, "START", pl::modmenu::ConfigType::Button, "true");
 
     if (!botModule.registerModule()) return false;
 
@@ -612,7 +660,16 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
 
     addSchemaNode(schema, settings, "bot", kCommandKey, "Command",
                    pl::modmenu::ConfigControlTypeV2::Text, "", {}, {}, {},
-                   "Type a command here. It will NOT run until you press the floating START / STOP button.");
+                   "Type a command here, then press the START button directly below.");
+    pl::modmenu::ConfigNodeV2 startNode;
+    startNode.id = kStartCommandKey;
+    startNode.key = kStartCommandKey;
+    startNode.category = "bot";
+    startNode.title = "START";
+    startNode.description = "Run the staged command above.";
+    startNode.type = pl::modmenu::ConfigControlTypeV2::Button;
+    startNode.actionValue = "true";
+    schema.node(std::move(startNode));
 
     addToggle(schema, settings, "visual", "moduleVisualEnabled", "Enable Customize Visual", false,
               "Turn this submodule ON to apply custom colors, scaling, and debug overlay settings.");
@@ -638,11 +695,16 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     addSliderInt(schema, settings, "hud", "hudWidth", "HUD width", 300, 120, 1200, 4);
     addSliderInt(schema, settings, "hud", "hudHeight", "HUD height", 80, 40, 500, 4);
     addToggle(schema, settings, "hud", "hudShowCommandOutput", "Show command output", true);
-    addToggle(schema, settings, "hud", "showStartStopButton", "Show Start / Stop button", true);
-    addInfo(schema, "hud", "startStopPositionInfo", "Button position",
-             "Open LeviLauncher HUD Editor and drag the actual START / STOP overlay button, just like the debug overlay.");
-    addSliderFloat(schema, settings, "hud", "stopButtonWidth", "Start / Stop button width", "1.4", "0.6", "4.0", "0.1");
-    addSliderFloat(schema, settings, "hud", "stopButtonHeight", "Start / Stop button height", "1.0", "0.6", "2.0", "0.1");
+    addToggle(schema, settings, "hud", "showStopButton", "Show STOP HUD button", true,
+              "Show or hide the draggable STOP button in the HUD Editor.");
+    addSliderFloat(schema, settings, "hud", "stopButtonWidth", "STOP button width", "1.4", "0.6", "4.0", "0.1");
+    addSliderFloat(schema, settings, "hud", "stopButtonHeight", "STOP button height", "1.0", "0.6", "2.0", "0.1");
+    addToggle(schema, settings, "hud", "showPauseResumeButton", "Show PAUSE / RESUME HUD button", true,
+              "Show or hide the draggable PAUSE / RESUME button in the HUD Editor.");
+    addSliderFloat(schema, settings, "hud", "pauseButtonWidth", "PAUSE / RESUME button width", "2.4", "0.6", "4.0", "0.1");
+    addSliderFloat(schema, settings, "hud", "pauseButtonHeight", "PAUSE / RESUME button height", "1.0", "0.6", "2.0", "0.1");
+    addInfo(schema, "hud", "hudActionButtonPositionInfo", "Button position",
+             "Open LeviLauncher HUD Editor and drag STOP and PAUSE / RESUME just like the debug overlay.");
     addSliderInt(schema, settings, "hud", "debugX", "Debug X position", 12, 0, 4096);
     addSliderInt(schema, settings, "hud", "debugY", "Debug Y position", 220, 0, 4096);
     addSliderInt(schema, settings, "hud", "debugWidth", "Debug width", 360, 120, 1200, 4);
@@ -702,12 +764,13 @@ bool Hud::enable(const std::string &modId, const std::string &fontPath) {
     // subcategories. Do not register separate top-level duplicate modules.
 
     submitEditorElements();
-    return registerStartStopButton(modId);
+    return registerHudActionButtons(modId);
 }
 void Hud::disable() {
     gRuntimeReady = false;
     gModId.clear();
-    pl::modmenu::unregisterButton(kStopButtonId);
+    pl::modmenu::unregisterButton(kHudStopButtonId);
+    pl::modmenu::unregisterButton(kHudPauseButtonId);
     unregisterLegacySettingsModules();
     pl::modmenu::unregisterModule(kModuleId);
     pl::modmenu::clearConfigSchema(kModuleId);
