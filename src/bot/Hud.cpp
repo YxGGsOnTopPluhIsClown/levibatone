@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <charconv>
 #include <fstream>
 #include <span>
 #include <string>
@@ -22,14 +23,12 @@ namespace levibatone::bot {
 namespace {
 
 constexpr const char *kModuleId = "levibatone.status";
-constexpr const char *kDebugModuleId = "levibatone.debug";
 constexpr const char *kStopButtonId = "levibatone.stop";
 constexpr const char *kCommandKey = "command";
 constexpr const char *kShowKey = "show";
 constexpr const char *kFontId = "levibatone.font";
 
 bool gShow = true;
-bool gDebugShow = false;
 std::string gPendingCommand;
 std::string gModId;
 
@@ -120,6 +119,91 @@ void onToggle(std::string_view moduleId, bool enabled) {
     gShow = enabled;
 }
 
+void addSchemaNode(pl::modmenu::ConfigSchemaBuilder &schema,
+                   const Settings &settings,
+                   const std::string &category,
+                   const std::string &key,
+                   const std::string &title,
+                   pl::modmenu::ConfigControlTypeV2 type,
+                   const std::string &defaultValue,
+                   const std::string &minValue = {},
+                   const std::string &maxValue = {},
+                   const std::string &step = {},
+                   const std::string &description = {}) {
+    pl::modmenu::ConfigNodeV2 node;
+    node.id = key;
+    node.key = key;
+    node.category = category;
+    node.title = title;
+    node.description = description;
+    node.type = type;
+    node.defaultValue = defaultValue;
+    node.minValue = minValue;
+    node.maxValue = maxValue;
+    node.step = step;
+    if (type == pl::modmenu::ConfigControlTypeV2::Color) node.colorAlpha = false;
+
+    if (key == kCommandKey) {
+        node.currentValue = gPendingCommand;
+        node.placeholder = "goto 100 64 -200 | mine iron_ore | follow | build list";
+        node.maxLength = 256;
+    } else if (key == kShowKey) {
+        node.currentValue = gShow ? "true" : "false";
+    } else {
+        node.currentValue = settings.getString(key, defaultValue);
+    }
+    node.hasCurrentValue = true;
+    schema.node(std::move(node));
+}
+
+void addToggle(pl::modmenu::ConfigSchemaBuilder &schema, const Settings &settings,
+               const std::string &category, const std::string &key,
+               const std::string &title, bool defaultValue,
+               const std::string &description = {}) {
+    addSchemaNode(schema, settings, category, key, title,
+                  pl::modmenu::ConfigControlTypeV2::Toggle,
+                  defaultValue ? "true" : "false", {}, {}, {}, description);
+}
+
+void addSliderInt(pl::modmenu::ConfigSchemaBuilder &schema, const Settings &settings,
+                  const std::string &category, const std::string &key,
+                  const std::string &title, int defaultValue, int minimum, int maximum,
+                  int step = 1, const std::string &description = {}) {
+    addSchemaNode(schema, settings, category, key, title,
+                  pl::modmenu::ConfigControlTypeV2::SliderInt,
+                  std::to_string(defaultValue), std::to_string(minimum),
+                  std::to_string(maximum), std::to_string(step), description);
+}
+
+void addSliderFloat(pl::modmenu::ConfigSchemaBuilder &schema, const Settings &settings,
+                    const std::string &category, const std::string &key,
+                    const std::string &title, const std::string &defaultValue,
+                    const std::string &minimum, const std::string &maximum,
+                    const std::string &step, const std::string &description = {}) {
+    addSchemaNode(schema, settings, category, key, title,
+                  pl::modmenu::ConfigControlTypeV2::SliderFloat,
+                  defaultValue, minimum, maximum, step, description);
+}
+
+void addColor(pl::modmenu::ConfigSchemaBuilder &schema, const Settings &settings,
+              const std::string &category, const std::string &key,
+              const std::string &title, const std::string &defaultValue) {
+    addSchemaNode(schema, settings, category, key, title,
+                  pl::modmenu::ConfigControlTypeV2::Color, defaultValue);
+}
+
+std::uint32_t settingColor(const Settings &settings, const std::string &key,
+                           std::uint32_t fallback) {
+    std::string value = settings.getString(key);
+    if (!value.empty() && value.front() == '#') value.erase(value.begin());
+    if (value.size() != 6 && value.size() != 8) return fallback;
+
+    std::uint32_t parsed = 0;
+    const auto result = std::from_chars(value.data(), value.data() + value.size(), parsed, 16);
+    if (result.ec != std::errc{} || result.ptr != value.data() + value.size()) return fallback;
+    return value.size() == 6 ? (0xFF000000u | parsed) : parsed;
+}
+
 void onConfigChanged(std::string_view moduleId, std::string_view key, std::string_view value) {
     (void)moduleId;
     if (key == kCommandKey) {
@@ -150,7 +234,7 @@ void onConfigChanged(std::string_view moduleId, std::string_view key, std::strin
 
 void submitEditorElements() {
     const Settings &settings = Settings::get();
-    const std::array<pl::modmenu::HudEditorElement, 1> statusElements{{
+    const std::array<pl::modmenu::HudEditorElement, 2> editorElements{{
         {
             .elementId = "status",
             .displayName = "LeviBatone status",
@@ -165,9 +249,7 @@ void submitEditorElements() {
             .snapThreshold = 12.0f,
             .gridGap = 4.0f,
             .snapFlags = pl::modmenu::HudSnapGrid | pl::modmenu::HudSnapScreenCenter
-        }
-    }};
-    const std::array<pl::modmenu::HudEditorElement, 1> debugElements{{
+        },
         {
             .elementId = "debug",
             .displayName = "LeviBatone debug",
@@ -185,81 +267,21 @@ void submitEditorElements() {
         }
     }};
     pl::modmenu::submitHudEditorElements(
-        kModuleId, std::span<const pl::modmenu::HudEditorElement>(statusElements.data(), statusElements.size()));
-    pl::modmenu::submitHudEditorElements(
-        kDebugModuleId, std::span<const pl::modmenu::HudEditorElement>(debugElements.data(), debugElements.size()));
+        kModuleId, std::span<const pl::modmenu::HudEditorElement>(editorElements.data(), editorElements.size()));
 }
 
-} // namespace
 
-bool Hud::enable(const std::string &modId, const std::string &fontPath) {
-    gModId = modId;
-    const auto fontData = readFileBytes(fontPath);
-    if (!fontData.empty()) pl::modmenu::registerFont(kFontId, fontData);
-
-    auto status = pl::modmenu::ModuleBuilder(kModuleId, "LeviBatone");
-    status.modId(modId)
-        .description("Type a command, then press the START / STOP HUD button. Editing the command never runs it.")
-        .defaultEnabled(true)
-        .onToggle(onToggle)
-        .onConfigChanged(onConfigChanged)
-        .config(kShowKey, "Show HUD", pl::modmenu::ConfigType::Toggle, "true")
-        .config(kCommandKey, "Command (type first, then press START)", pl::modmenu::ConfigType::Text, "")
-        .config("hudX", "HUD X position", pl::modmenu::ConfigType::SliderInt, "12", "0", "4096")
-        .config("hudY", "HUD Y position", pl::modmenu::ConfigType::SliderInt, "12", "0", "4096")
-        .config("hudScale", "HUD text scale", pl::modmenu::ConfigType::SliderFloat, "1.0", "0.6", "2.5")
-        .config("hudWidth", "HUD width", pl::modmenu::ConfigType::SliderInt, "300", "120", "1200")
-        .config("hudHeight", "HUD height", pl::modmenu::ConfigType::SliderInt, "80", "40", "500")
-        .config("hudShowCommandOutput", "Show command output at top-right", pl::modmenu::ConfigType::Toggle, "true")
-        .config("showStartStopButton", "Show Start / Stop HUD button", pl::modmenu::ConfigType::Toggle, "true")
-        .config("stopButtonWidth", "Start / Stop button width", pl::modmenu::ConfigType::SliderFloat, "1.4", "0.6", "4.0")
-        .config("stopButtonHeight", "Start / Stop button height", pl::modmenu::ConfigType::SliderFloat, "1.0", "0.6", "2.0");
-    if (!status.registerModule()) return false;
-
-    auto debug = pl::modmenu::ModuleBuilder(kDebugModuleId, "LeviBatone Debug");
-    debug.modId(modId)
-        .description("Customizable live position, rotation, state-vector, actor-flag, and turn-delta probe.")
-        .defaultEnabled(false)
-        .onToggle([](std::string_view, bool enabled) { gDebugShow = enabled; })
-        .onConfigChanged(onConfigChanged)
-        .config("debugX", "Debug X position", pl::modmenu::ConfigType::SliderInt, "12", "0", "4096")
-        .config("debugY", "Debug Y position", pl::modmenu::ConfigType::SliderInt, "220", "0", "4096")
-        .config("debugScale", "Debug text scale", pl::modmenu::ConfigType::SliderFloat, "1.0", "0.6", "2.5")
-        .config("debugWidth", "Debug width", pl::modmenu::ConfigType::SliderInt, "360", "120", "1200")
-        .config("debugHeight", "Debug height", pl::modmenu::ConfigType::SliderInt, "220", "40", "700")
-        .config("debugShowPosition", "Show position", pl::modmenu::ConfigType::Toggle, "true")
-        .config("debugShowRotation", "Show rotation", pl::modmenu::ConfigType::Toggle, "true")
-        .config("debugShowStateVector", "Show state vector", pl::modmenu::ConfigType::Toggle, "true")
-        .config("debugShowActorFlags", "Show actor flags", pl::modmenu::ConfigType::Toggle, "true")
-        .config("debugShowTurnProbe", "Show turn-delta probe", pl::modmenu::ConfigType::Toggle, "true");
-    if (!debug.registerModule()) {
-        pl::modmenu::unregisterModule(kModuleId);
-        return false;
-    }
-
-    submitEditorElements();
-    return registerStartStopButton(modId);
-}
-
-void Hud::disable() {
-    gModId.clear();
-    pl::modmenu::unregisterButton(kStopButtonId);
-    pl::modmenu::unregisterModule(kModuleId);
-    pl::modmenu::unregisterModule(kDebugModuleId);
-}
-
-void Hud::renderDebug(sdk::Player *player) {
-    if (!gDebugShow || !player) return;
+void appendDebugDrawCommands(sdk::Player *player, std::vector<pl::modmenu::DrawCommand> &commands) {
+    if (!player) return;
 
     const Settings &settings = Settings::get();
+    if (!settings.getBool("debugEnabled", false)) return;
     const auto surface = pl::modmenu::getHudSurfaceSize();
     const float scale = static_cast<float>(std::clamp(settings.getDouble("debugScale", 1.0), 0.6, 2.5));
     const float x = clampHudX(static_cast<float>(settings.getInt("debugX", 12)), surface);
     float y = clampHudY(static_cast<float>(settings.getInt("debugY", 220)), surface);
     const float step = 14.0f * scale;
 
-    std::vector<pl::modmenu::DrawCommand> commands;
-    commands.reserve(24);
     auto line = [&](const std::string &text, std::uint32_t color) {
         commands.push_back(textLine(x, y, text, color, 10.0f * scale));
         y += step;
@@ -268,7 +290,7 @@ void Hud::renderDebug(sdk::Player *player) {
     if (settings.getBool("debugShowPosition", true)) {
         const sdk::Vec3 pos = player->position();
         line("pos " + std::to_string(pos.x) + " " + std::to_string(pos.y) + " " + std::to_string(pos.z),
-             0xFFFFFFFF);
+             settingColor(settings, "debugTextColor", 0xFFFFFFFFu));
     }
     if (settings.getBool("debugShowRotation", true)) {
         const sdk::Vec2 rot = player->rotation();
@@ -334,12 +356,110 @@ void Hud::renderDebug(sdk::Player *player) {
         }
     }
 
-    pl::modmenu::submitDrawCommands(kDebugModuleId, commands);
 }
 
+} // namespace
+
+bool Hud::enable(const std::string &modId, const std::string &fontPath) {
+    gModId = modId;
+    const auto fontData = readFileBytes(fontPath);
+    if (!fontData.empty()) pl::modmenu::registerFont(kFontId, fontData);
+
+    auto botModule = pl::modmenu::ModuleBuilder(kModuleId, "Bot");
+    botModule.modId(modId)
+        .description("LeviBatone bot controls. Open the categories inside this module to customize visuals, HUD, pathfinding, and parkour.")
+        .defaultEnabled(true)
+        .onToggle(onToggle)
+        .onConfigChanged(onConfigChanged);
+
+    if (!botModule.registerModule()) return false;
+
+    const Settings &settings = Settings::get();
+    pl::modmenu::ConfigSchemaBuilder schema;
+    schema.defaultCategory("bot")
+        .category("bot", "Bot", "Command input and bot control.")
+        .category("visual", "Customize Visual", "Colors, debug overlay, and text appearance.")
+        .category("hud", "HUD", "Status layout, output, and floating Start / Stop button.")
+        .category("pathfind", "Pathfind", "Movement permissions, scanning, follow, and path search budgets.")
+        .category("parkour", "Parkour", "Jump distance and diagonal movement options.");
+
+    addSchemaNode(schema, settings, "bot", kCommandKey, "Command",
+                   pl::modmenu::ConfigControlTypeV2::Text, "", {}, {}, {},
+                   "Type a command here. It will NOT run until you press the floating START / STOP button.");
+
+    addSliderFloat(schema, settings, "visual", "hudScale", "HUD text scale", "1.0", "0.6", "2.5", "0.1");
+    addSliderFloat(schema, settings, "visual", "debugScale", "Debug text scale", "1.0", "0.6", "2.5", "0.1");
+    addToggle(schema, settings, "visual", "debugEnabled", "Enable debug overlay", false);
+    addToggle(schema, settings, "visual", "debugShowPosition", "Show player position", true);
+    addToggle(schema, settings, "visual", "debugShowRotation", "Show player rotation", true);
+    addToggle(schema, settings, "visual", "debugShowStateVector", "Show state vector", true);
+    addToggle(schema, settings, "visual", "debugShowActorFlags", "Show actor flags", true);
+    addToggle(schema, settings, "visual", "debugShowTurnProbe", "Show turn-delta probe", true);
+    addColor(schema, settings, "visual", "hudAccentColor", "HUD accent color", "#55FF55");
+    addColor(schema, settings, "visual", "hudTextColor", "HUD text color", "#FFFFFF");
+    addColor(schema, settings, "visual", "hudInfoColor", "HUD information color", "#AAAAAA");
+    addColor(schema, settings, "visual", "hudOutputColor", "Command output color", "#FFFF00");
+    addColor(schema, settings, "visual", "debugTextColor", "Debug text color", "#FFFFFF");
+
+    addToggle(schema, settings, "hud", kShowKey, "Show HUD", true);
+    addSliderInt(schema, settings, "hud", "hudX", "HUD X position", 12, 0, 4096);
+    addSliderInt(schema, settings, "hud", "hudY", "HUD Y position", 12, 0, 4096);
+    addSliderInt(schema, settings, "hud", "hudWidth", "HUD width", 300, 120, 1200, 4);
+    addSliderInt(schema, settings, "hud", "hudHeight", "HUD height", 80, 40, 500, 4);
+    addToggle(schema, settings, "hud", "hudShowCommandOutput", "Show command output", true);
+    addToggle(schema, settings, "hud", "showStartStopButton", "Show Start / Stop button", true);
+    addSliderFloat(schema, settings, "hud", "stopButtonWidth", "Start / Stop button width", "1.4", "0.6", "4.0", "0.1");
+    addSliderFloat(schema, settings, "hud", "stopButtonHeight", "Start / Stop button height", "1.0", "0.6", "2.0", "0.1");
+    addSliderInt(schema, settings, "hud", "debugX", "Debug X position", 12, 0, 4096);
+    addSliderInt(schema, settings, "hud", "debugY", "Debug Y position", 220, 0, 4096);
+    addSliderInt(schema, settings, "hud", "debugWidth", "Debug width", 360, 120, 1200, 4);
+    addSliderInt(schema, settings, "hud", "debugHeight", "Debug height", 220, 40, 700, 4);
+
+    addToggle(schema, settings, "pathfind", "allowBreak", "Allow breaking blocks", true);
+    addToggle(schema, settings, "pathfind", "allowPlace", "Allow placing blocks", true);
+    addToggle(schema, settings, "pathfind", "allowSprint", "Allow sprint", true);
+    addToggle(schema, settings, "pathfind", "allowDownward", "Allow mining downward", true);
+    addSliderInt(schema, settings, "pathfind", "maxFallHeightNoWater", "Maximum safe fall height", 3, 0, 8);
+    addSliderFloat(schema, settings, "pathfind", "costHeuristic", "Path heuristic", "3.563", "1.0", "8.0", "0.01");
+    addSliderFloat(schema, settings, "pathfind", "blockPlacementPenalty", "Block placement penalty", "20", "0", "100", "1");
+    addSliderFloat(schema, settings, "pathfind", "blockBreakAdditionalPenalty", "Block break penalty", "2", "0", "20", "0.5");
+    addSliderFloat(schema, settings, "pathfind", "jumpPenalty", "Jump penalty", "2", "0", "20", "0.5");
+    addSliderFloat(schema, settings, "pathfind", "walkOnWaterOnePenalty", "Walking on water penalty", "3", "0", "20", "0.5");
+    addSliderInt(schema, settings, "pathfind", "mineGoalUpdateInterval", "Mining scan update interval", 5, 1, 40);
+    addSliderInt(schema, settings, "pathfind", "movementTimeoutTicks", "Movement timeout ticks", 100, 20, 500, 5);
+    addSliderInt(schema, settings, "pathfind", "maxNodes", "Maximum pathfinding nodes", 15000, 1000, 50000, 500);
+    addSliderInt(schema, settings, "pathfind", "primaryTimeoutMs", "Primary search timeout (ms)", 300, 50, 2000, 25);
+    addSliderInt(schema, settings, "pathfind", "failureTimeoutMs", "Failure search timeout (ms)", 1500, 100, 5000, 50);
+    addSliderInt(schema, settings, "pathfind", "mineScanRadius", "Mining scan radius", 24, 4, 64);
+    addSliderInt(schema, settings, "pathfind", "followRadius", "Follow distance", 3, 0, 16);
+    addSliderInt(schema, settings, "pathfind", "followRange", "Follow search range", 30, 8, 128);
+    addSliderInt(schema, settings, "pathfind", "followUpdateInterval", "Follow update interval", 10, 1, 100);
+    addToggle(schema, settings, "pathfind", "exploreForBlocks", "Explore when target is not found", true);
+    addToggle(schema, settings, "pathfind", "farmReplant", "Replant crops after harvesting", true);
+
+    addToggle(schema, settings, "parkour", "allowParkour", "Enable parkour", false);
+    addSliderInt(schema, settings, "parkour", "parkourMaxJumpBlocks", "Maximum parkour jump distance", 4, 2, 4);
+    addToggle(schema, settings, "parkour", "allowDiagonalAscend", "Allow diagonal ascending", false);
+    addToggle(schema, settings, "parkour", "allowDiagonalDescend", "Allow diagonal descending", false);
+
+    if (!pl::modmenu::setConfigSchemaJson(kModuleId, schema.toJson())) {
+        pl::modmenu::unregisterModule(kModuleId);
+        return false;
+    }
+
+    submitEditorElements();
+    return registerStartStopButton(modId);
+}
+void Hud::disable() {
+    gModId.clear();
+    pl::modmenu::unregisterButton(kStopButtonId);
+    pl::modmenu::unregisterModule(kModuleId);
+    pl::modmenu::clearConfigSchema(kModuleId);
+}
+
+
 void Hud::tick(sdk::Player *player) {
-    renderDebug(player);
-    if (!gShow || !player) return;
+    if (!player) return;
 
     Bot &bot = Bot::get();
     const auto *goal = bot.goal();
@@ -347,52 +467,70 @@ void Hud::tick(sdk::Player *player) {
     const Settings &settings = Settings::get();
     const auto surface = pl::modmenu::getHudSurfaceSize();
 
-    const float scale = static_cast<float>(std::clamp(settings.getDouble("hudScale", 1.0), 0.6, 2.5));
-    const float x = clampHudX(static_cast<float>(settings.getInt("hudX", 12)), surface);
-    const float y = clampHudY(static_cast<float>(settings.getInt("hudY", 12)), surface);
-    const float step = 14.0f * scale;
-
-    std::string status = std::string("LeviBatone ") + std::string(Version);
-    status += " - " + bot.modeLabel();
-    if (bot.mode() != Bot::Mode::Idle && !bot.executorHasPath() && goal) status += " (finding path)";
-
-    std::string pathLine = "path " + std::to_string(snap.edgeIndex) + "/" + std::to_string(snap.edgeCount);
-    if (snap.breaking) pathLine += " | breaking";
-    if (snap.placing) pathLine += " | placing";
-    if (bot.mode() == Bot::Mode::Mine) {
-        pathLine += " | mined " + std::to_string(bot.minedCount());
-        if (bot.mineRemaining() > 0) pathLine += "/" + std::to_string(bot.mineRemaining());
-    }
-
     std::vector<pl::modmenu::DrawCommand> commands;
-    commands.reserve(16);
-    commands.push_back(textLine(x, y, status, 0xFF55FF55, 10.0f * scale));
-    commands.push_back(textLine(x, y + step, pathLine, 0xFFFFFFFF, 10.0f * scale));
-    commands.push_back(textLine(
-        x, y + step * 2.0f,
-        std::string("break:") + (settings.getBool("allowBreak") ? "on" : "off") +
-            " place:" + (settings.getBool("allowPlace") ? "on" : "off") +
-            " sprint:" + (settings.getBool("allowSprint") ? "on" : "off") +
-            " parkour:" + (settings.getBool("allowParkour") ? "on" : "off"),
-        0xFFAAAAAA, 10.0f * scale));
+    commands.reserve(40);
 
-    if (settings.getBool("hudShowCommandOutput", true)) {
-        const float outputX = surface.width > 0.0f
-                                  ? clampHudX(surface.width - 210.0f, surface)
-                                  : 230.0f;
-        float outputY = 12.0f;
-        commands.push_back(textLine(outputX, outputY, "LeviBatone output", 0xFF55FF55, 10.0f * scale));
-        outputY += step;
-        int shown = 0;
-        for (const auto &message : bot.messages()) {
-            if (shown >= 5) break;
-            commands.push_back(textLine(outputX, outputY, message.text, 0xFFFFFF00, 10.0f * scale));
+    // Status and debug overlays now belong to the same Bot module and are
+    // submitted together, so each overlay keeps its own visible commands.
+    appendDebugDrawCommands(player, commands);
+
+    if (gShow) {
+        const float scale = static_cast<float>(std::clamp(settings.getDouble("hudScale", 1.0), 0.6, 2.5));
+        const float x = clampHudX(static_cast<float>(settings.getInt("hudX", 12)), surface);
+        const float y = clampHudY(static_cast<float>(settings.getInt("hudY", 12)), surface);
+        const float step = 14.0f * scale;
+
+        std::string status = std::string("LeviBatone ") + std::string(Version);
+        status += " - " + bot.modeLabel();
+        if (bot.mode() != Bot::Mode::Idle && !bot.executorHasPath() && goal) {
+            status += " (finding path)";
+        }
+
+        std::string pathLine = "path " + std::to_string(snap.edgeIndex) + "/" +
+                               std::to_string(snap.edgeCount);
+        if (snap.breaking) pathLine += " | breaking";
+        if (snap.placing) pathLine += " | placing";
+        if (bot.mode() == Bot::Mode::Mine) {
+            pathLine += " | mined " + std::to_string(bot.minedCount());
+            if (bot.mineRemaining() > 0) pathLine += "/" + std::to_string(bot.mineRemaining());
+        }
+
+        commands.push_back(textLine(x, y, status,
+                                    settingColor(settings, "hudAccentColor", 0xFF55FF55u),
+                                    10.0f * scale));
+        commands.push_back(textLine(x, y + step, pathLine,
+                                    settingColor(settings, "hudTextColor", 0xFFFFFFFFu),
+                                    10.0f * scale));
+        commands.push_back(textLine(
+            x, y + step * 2.0f,
+            std::string("break:") + (settings.getBool("allowBreak") ? "on" : "off") +
+                " place:" + (settings.getBool("allowPlace") ? "on" : "off") +
+                " sprint:" + (settings.getBool("allowSprint") ? "on" : "off") +
+                " parkour:" + (settings.getBool("allowParkour") ? "on" : "off"),
+            settingColor(settings, "hudInfoColor", 0xFFAAAAAAu),
+            10.0f * scale));
+
+        if (settings.getBool("hudShowCommandOutput", true)) {
+            const float outputX = surface.width > 0.0f
+                                      ? clampHudX(surface.width - 210.0f, surface)
+                                      : 230.0f;
+            float outputY = 12.0f;
+            commands.push_back(textLine(outputX, outputY, "LeviBatone output",
+                                        settingColor(settings, "hudAccentColor", 0xFF55FF55u),
+                                        10.0f * scale));
             outputY += step;
-            ++shown;
+            int shown = 0;
+            for (const auto &message : bot.messages()) {
+                if (shown >= 5) break;
+                commands.push_back(textLine(outputX, outputY, message.text,
+                                            settingColor(settings, "hudOutputColor", 0xFFFFFF00u),
+                                            10.0f * scale));
+                outputY += step;
+                ++shown;
+            }
         }
     }
 
     pl::modmenu::submitDrawCommands(kModuleId, commands);
 }
-
 }
