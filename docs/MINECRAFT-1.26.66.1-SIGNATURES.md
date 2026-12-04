@@ -2,16 +2,25 @@
 
 Status: **candidate only; not runtime-certified**.
 
-This note records the two signature edits currently present in `src/core/Signatures.cpp`. It is deliberately kept in the repository so the candidate patterns and test status are not lost between rebuilds. Do not treat the edits as proof that the native functions were identified correctly.
+This note records the two full candidate patterns currently present in `src/core/Signatures.cpp`. It is checked into the repository so the patterns and their validation status persist across rebuilds.
 
-## Candidate pattern edits
+## Full candidate patterns
 
-| Signature | Previous leading bytes | Current candidate leading bytes |
-|---|---|---|
-| `ClientInstanceUpdate` | `? ? ? FC ? ? ? A9` | `? ? ? A9 ? ? ? A9` |
-| `BlockSourceGetBlock` | `? ? ? D1 ? ? ? A9` | `? ? ? A9 ? ? ? A9` |
+### `ClientInstanceUpdate`
 
-The remaining bytes in each full pattern are retained in `src/core/Signatures.cpp`. The current source branch is `ai/levibatone-1.26.66-upgrade`.
+```text
+? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? ? ? D1 59 D0 3B D5 ? ? ? 52 F5 03 02 2A
+```
+
+Previous pattern prefix began with `? ? ? FC ? ? ? A9`; the candidate changes that first concrete byte from `FC` to `A9`.
+
+### `BlockSourceGetBlock`
+
+```text
+? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 56 D0 3B D5 ? ? ? F9 ? ? ? F9 ? ? ? B9 ? ? ? 79 1F 01 09 6B ? ? ? 54 ? ? ? 79 F3 03 00 AA 1F 01 09 6B ? ? ? 54 E0 03 00 91
+```
+
+Previous pattern prefix began with `? ? ? D1 ? ? ? A9`; the candidate changes that first concrete byte from `D1` to `A9`.
 
 ## Observed device diagnostics
 
@@ -30,7 +39,7 @@ From the repository root, run:
 python verify/scan_signatures.py /path/to/libminecraftpe.so
 ```
 
-The scanner reads the local library and the checked-in C++ patterns. It prints the match count and file offsets for the two symbols. The game library itself is not copied into the repository or uploaded.
+The scanner reads the local library and the checked-in C++ patterns. The game library is read in place; it is not copied into the repository or uploaded.
 
 Interpretation:
 
