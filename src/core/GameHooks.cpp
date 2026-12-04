@@ -67,25 +67,27 @@ constexpr memory::SignatureId kHookTargets[] = {
     memory::SignatureId::SurvivalModeInteract,
 };
 
-std::atomic<void *> sClientInstance{nullptr};
+std::atomic<sdk::Player *> sLocalPlayer{nullptr};
 
 void tickDetour(void *actor) {
-    levibatone::bot::Bot::get().onTick(reinterpret_cast<sdk::Player *>(actor));
+    // NormalTick is called for many actor types. Only the player pointer
+    // captured from ClientInstanceUpdate is allowed to drive input injection.
+    auto *localPlayer = sLocalPlayer.load(std::memory_order_acquire);
+    if (actor && actor == localPlayer) {
+        levibatone::bot::Bot::get().onTick(localPlayer);
+    }
     if (tickOriginal) tickOriginal(actor);
-    levibatone::bot::Hud::tick(reinterpret_cast<sdk::Player *>(actor));
+    if (actor && actor == localPlayer) {
+        levibatone::bot::Hud::tick(localPlayer);
+    }
 }
 
 void *clientUpdateDetour(void *clientInstance, bool value) {
-    const void *result = clientUpdateOriginal ? clientUpdateOriginal(clientInstance, value) : nullptr;
-    // Fallback tick: when NormalTick could not be hooked, drive the bot from
-    // the client update using the local player fetched through the client.
-    if (!tickOriginal && clientInstance) {
-        auto *client = reinterpret_cast<sdk::ClientInstance *>(clientInstance);
-        if (sdk::Player *player = client->localPlayer()) {
-            levibatone::bot::Bot::get().onTick(player);
-        }
-    }
-    return const_cast<void *>(result);
+    void *result = clientUpdateOriginal ? clientUpdateOriginal(clientInstance, value) : nullptr;
+    auto *client = reinterpret_cast<sdk::ClientInstance *>(clientInstance);
+    sdk::Player *player = client ? client->localPlayer() : nullptr;
+    sLocalPlayer.store(player, std::memory_order_release);
+    return result;
 }
 
 // Interaction detours only capture the GameMode instance and the matching
@@ -244,10 +246,22 @@ bool installHooks() {
         if (i == 2) clientHooked = true;
     }
 
-    // The tick hook is mandatory; interaction hooks are best-effort (they only
-    // supply the GameMode instance for block breaking/placing).
-    gInstalled = tickHooked;
-    return gInstalled;
+    // NormalTick drives the bot; ClientInstanceUpdate identifies the local
+    // player. If either is unavailable, roll back every installed detour.
+    if (!tickHooked || !clientHooked) {
+        for (std::size_t i = 0; i < kHookCount; ++i) {
+            if (!kHookHandles[i]) continue;
+            const auto address = memory::resolve(kHookTargets[i]);
+            if (address) pl::memory::unhook(reinterpret_cast<void *>(address), kHookHandles[i]);
+            kHookHandles[i] = nullptr;
+            if (void **original = originalFor(i)) *original = nullptr;
+        }
+        sLocalPlayer.store(nullptr, std::memory_order_release);
+        gInstalled = false;
+        return false;
+    }
+    gInstalled = true;
+    return true;
 }
 
 TurnObservation lastTurnObservation() {
@@ -257,7 +271,6 @@ TurnObservation lastTurnObservation() {
 
 void uninstallHooks() {
     std::lock_guard lock(gInstallMutex);
-    if (!gInstalled) return;
     for (std::size_t i = 0; i < kHookCount; ++i) {
         if (!kHookHandles[i]) continue;
         const auto address = memory::resolve(kHookTargets[i]);
@@ -265,7 +278,9 @@ void uninstallHooks() {
             pl::memory::unhook(reinterpret_cast<void *>(address), kHookHandles[i]);
         }
         kHookHandles[i] = nullptr;
+        if (void **original = originalFor(i)) *original = nullptr;
     }
+    sLocalPlayer.store(nullptr, std::memory_order_release);
     gInstalled = false;
 }
 

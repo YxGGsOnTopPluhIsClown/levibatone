@@ -70,9 +70,11 @@ void Executor::setPath(std::shared_ptr<const Path> path) {
 void Executor::reset(sdk::Player *player) {
     if (player && mPath && mEdgeIndex < mPath->edges.size()) {
         // Release an in-progress destroy so the game does not keep mining.
-        stopBreaking(player, mPath->edges[mEdgeIndex].toBreak.empty()
-                                 ? mPath->edges[mEdgeIndex].dest
-                                 : mPath->edges[mEdgeIndex].toBreak[mActionIndex]);
+        const auto &edge = mPath->edges[mEdgeIndex];
+        const BlockPos target = (mActionIndex < edge.toBreak.size())
+                                    ? edge.toBreak[mActionIndex]
+                                    : edge.dest;
+        stopBreaking(player, target);
     }
     if (player) clearInput(player);
     mPath.reset();
@@ -252,7 +254,11 @@ void Executor::executeEdge(sdk::Player *player, const PathEdge &edge, const sdk:
 
     if (edge.jump && edge.kind == PathEdge::Kind::Walk) {
         // Parkour: commit to the jump at the edge and hold it over the gap.
-        if (horizontal < 1.4f && mJumpHoldTicks <= 0) mJumpHoldTicks = 10;
+        // Trigger before the gap. The former 1.4-block trigger was late for
+        // long jumps and often caused the bot to walk off the edge first.
+        if (horizontal < 3.2f && horizontal > 0.65f && mJumpHoldTicks <= 0) {
+            mJumpHoldTicks = 10;
+        }
     }
 
     switch (edge.kind) {

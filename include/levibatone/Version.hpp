@@ -7,8 +7,8 @@ namespace levibatone {
 
 inline constexpr std::string_view Name = "LeviBatone";
 inline constexpr std::string_view Author = "levibatone contributors";
-inline constexpr std::string_view Description = "Baritone-style pathfinding bot for Minecraft Bedrock: goto, mine, A* pathing with walk/diagonal/ascend/descend/pillar movements, block breaking and placing.";
-inline constexpr std::string_view Version = "1.6.0";
+inline constexpr std::string_view Description = "Advanced Baritone-style Bedrock pathfinding, parkour, schematic building, configurable HUD, and command controls.";
+inline constexpr std::string_view Version = "1.7.0";
 inline constexpr std::string_view RuntimeLibrary = "liblevibatone.so";
 
 }

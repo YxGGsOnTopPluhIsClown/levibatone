@@ -372,8 +372,9 @@ MovementCandidate parkourEdge(const World &world, const BlockPos &from, int dx, 
     MovementCandidate candidate;
     if (!settings().getBool("allowParkour", false)) return candidate;
 
-    const int maxLen = sprint ? 4 : 3;
-    for (int len = 2; len <= maxLen; ++len) {
+    const int configuredMax = settings().getInt("parkourMaxJumpBlocks", sprint ? 4 : 3);
+    const int maxLen = std::clamp(configuredMax, 2, sprint ? 4 : 3);
+    for (int len = maxLen; len >= 2; --len) {
         const BlockPos dest{from.x + dx * len, from.y, from.z + dz * len};
         const BlockPos landing{dest.x, dest.y - 1, dest.z};
         std::vector<BlockPos> toBreak;
@@ -389,8 +390,10 @@ MovementCandidate parkourEdge(const World &world, const BlockPos &from, int dx, 
                 if (i >= 1) {
                     if (feet != World::Class::Air && feet != World::Class::Passable) clear = false;
                     const World::Class below = classAt(world, {column.x, column.y - 1, column.z});
-                    if (below == World::Class::Solid || below == World::Class::Unbreakable) clear = false;
-                    if (below == World::Class::Unknown) clear = false;
+                    if (below == World::Class::Solid || below == World::Class::Unbreakable ||
+                        below == World::Class::Unknown || below == World::Class::Dangerous) {
+                        clear = false;
+                    }
                 }
             }
             if (clearCost(world, {column.x, column.y + 1, column.z}, toBreak) >= kCostInf) clear = false;

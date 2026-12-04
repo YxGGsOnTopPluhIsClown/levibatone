@@ -1,15 +1,18 @@
 #include "Settings.hpp"
 
 #include <charconv>
+#include <cctype>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <utility>
 
 namespace levibatone::bot {
 
 namespace {
 
 const std::unordered_map<std::string, std::string> kDefaults{
+    {"command", ""},
     {"allowBreak", "true"},
     {"allowPlace", "true"},
     {"allowSprint", "true"},
@@ -31,9 +34,48 @@ const std::unordered_map<std::string, std::string> kDefaults{
     {"followUpdateInterval", "10"},
     {"exploreForBlocks", "true"},
     {"farmReplant", "true"},
+    {"schematicSkipAir", "false"},
+    {"schematicMaxBlocks", "100000"},
+    {"schematicPlaceCooldownTicks", "4"},
     {"allowParkour", "false"},
+    {"parkourMaxJumpBlocks", "4"},
+    {"hudX", "12"},
+    {"hudY", "12"},
+    {"hudScale", "1.0"},
+    {"hudWidth", "300"},
+    {"hudHeight", "80"},
+    {"hudShowCommandOutput", "true"},
+    {"hudVisible", "true"},
+    {"showStartStopButton", "true"}, // retained for settings-file migration
+    {"showStopButton", "true"},
+    {"showPauseResumeButton", "true"},
+    {"pauseButtonWidth", "2.4"},
+    {"pauseButtonHeight", "1.0"},
+    {"debugEnabled", "false"},
+    {"hudAccentColor", "#55FF55"},
+    {"hudTextColor", "#FFFFFF"},
+    {"hudInfoColor", "#AAAAAA"},
+    {"hudOutputColor", "#FFFF00"},
+    {"debugTextColor", "#FFFFFF"},
+    {"stopButtonWidth", "1.4"},
+    {"stopButtonHeight", "1.0"},
+    {"debugX", "12"},
+    {"debugY", "220"},
+    {"debugScale", "1.0"},
+    {"debugWidth", "360"},
+    {"debugHeight", "220"},
+    {"debugShowPosition", "true"},
+    {"debugShowRotation", "true"},
+    {"debugShowStateVector", "true"},
+    {"debugShowActorFlags", "true"},
+    {"debugShowTurnProbe", "true"},
     {"allowDiagonalAscend", "false"},
     {"allowDiagonalDescend", "false"},
+    {"moduleVisualEnabled", "false"},
+    {"moduleHudEnabled", "false"},
+    {"modulePathfindEnabled", "false"},
+    {"moduleParkourEnabled", "false"},
+    {"moduleSchematicEnabled", "false"},
 };
 
 bool parseBool(std::string_view value) {
@@ -52,6 +94,12 @@ Settings &Settings::get() {
 Settings::Settings() : mValues(kDefaults) {}
 
 bool Settings::getBool(std::string_view key, bool fallback) const {
+    // Parkour movement is unavailable until its LeviLauncher module is enabled.
+    if (key == "allowParkour" || key == "allowDiagonalAscend" ||
+        key == "allowDiagonalDescend") {
+        const auto moduleIt = mValues.find("moduleParkourEnabled");
+        if (moduleIt == mValues.end() || !parseBool(moduleIt->second)) return false;
+    }
     const auto it = mValues.find(std::string(key));
     return it == mValues.end() ? fallback : parseBool(it->second);
 }
@@ -73,6 +121,11 @@ double Settings::getDouble(std::string_view key, double fallback) const {
     return (end && *end == '\0') ? parsed : fallback;
 }
 
+std::string Settings::getString(std::string_view key, std::string fallback) const {
+    const auto it = mValues.find(std::string(key));
+    return it == mValues.end() ? std::move(fallback) : it->second;
+}
+
 bool Settings::has(std::string_view key) const {
     return mValues.find(std::string(key)) != mValues.end();
 }
@@ -92,8 +145,16 @@ std::vector<std::string> Settings::set(std::string_view key, std::string_view va
         parsed = std::strtod(text.c_str(), &end);
         return end && *end == '\0' && end != text.c_str();
     }();
-    (void)isNumber;
-    if (!isBool && !isNumber) {
+    const bool isColor = [&] {
+        if ((value.size() != 7 && value.size() != 9) || value.front() != '#') return false;
+        for (std::size_t i = 1; i < value.size(); ++i) {
+            if (!std::isxdigit(static_cast<unsigned char>(value[i]))) return false;
+        }
+        return true;
+    }();
+    const bool isCommandText = keyText == "command" && value.size() <= 256 &&
+        value.find_first_of("\r\n") == std::string_view::npos;
+    if (!isBool && !isNumber && !isColor && !isCommandText) {
         return {std::string("invalid value: ") + std::string(value)};
     }
 
